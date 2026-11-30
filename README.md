@@ -218,6 +218,8 @@ three desktop OSes. Compilation alone does not establish GUI/runtime support.
 The Android package identifier is read from Gradle's output metadata. Its signing
 configuration and available ABIs remain those of the Android project.
 
+[CONTRIBUTING.md](CONTRIBUTING.md) describes the pull request workflow.
+
 ## Credits
 
 [Cranpose](https://github.com/samoylenkodmitry/Cranpose),
