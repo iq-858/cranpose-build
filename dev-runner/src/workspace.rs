@@ -18,6 +18,16 @@ pub struct Metadata {
     pub packages: Vec<Package>,
 }
 
+/// Strips Windows' extended-length prefix so external tools such as `link.exe`
+/// receive ordinary paths.
+pub fn plain_path(path: PathBuf) -> PathBuf {
+    #[cfg(windows)]
+    if let Some(rest) = path.to_string_lossy().strip_prefix("\\\\?\\") {
+        return PathBuf::from(rest);
+    }
+    path
+}
+
 #[derive(Clone, Debug, Deserialize)]
 pub struct Package {
     pub id: String,
@@ -263,12 +273,12 @@ impl DevWorkspace {
         support: &Path,
         hot_reload: bool,
     ) -> Result<Self> {
-        let original = metadata.workspace_root.canonicalize()?;
+        let original = plain_path(metadata.workspace_root.canonicalize()?);
         if directory.starts_with(&original) {
             bail!("development cache must be outside the application workspace");
         }
         fs::create_dir_all(directory)?;
-        let directory = directory.canonicalize()?;
+        let directory = plain_path(directory.canonicalize()?);
         if directory.starts_with(&original) {
             bail!("development cache resolves inside the application workspace");
         }
@@ -321,7 +331,7 @@ impl DevWorkspace {
         let mut roots = BTreeMap::new();
         let mut packages = BTreeMap::new();
         for package in &metadata.packages {
-            let package_manifest = package.manifest_path.canonicalize()?;
+            let package_manifest = plain_path(package.manifest_path.canonicalize()?);
             let relative_manifest = package_manifest
                 .strip_prefix(&original)
                 .context("workspace package is outside its root")?;
@@ -362,7 +372,9 @@ impl DevWorkspace {
                 {
                     continue;
                 }
-                if let Ok(relative) = target.src_path.canonicalize()?.strip_prefix(&original) {
+                if let Ok(relative) =
+                    plain_path(target.src_path.canonicalize()?).strip_prefix(&original)
+                {
                     roots.insert(relative.to_owned(), alias.clone());
                 }
             }

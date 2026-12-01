@@ -1,4 +1,4 @@
-use crate::workspace::{DevWorkspace, Package, Target};
+use crate::workspace::{DevWorkspace, Package, Target, plain_path};
 use anyhow::{Context, Result};
 use std::{fs, path::Path};
 use toml_edit::{Array, ArrayOfTables, DocumentMut, InlineTable, Item, Table, Value, value};
@@ -12,9 +12,7 @@ pub fn prepare(
     let Some(library) = package.targets.iter().find(|target| target.is_library()) else {
         return Ok(None);
     };
-    let original_package = package
-        .manifest_path
-        .canonicalize()?
+    let original_package = plain_path(package.manifest_path.canonicalize()?)
         .parent()
         .context("package directory")?
         .to_owned();
@@ -78,9 +76,7 @@ pub fn prepare(
     let mut binary = Table::new();
     binary["name"] = value(target.name.clone());
     binary["path"] = value(
-        target
-            .src_path
-            .canonicalize()?
+        plain_path(target.src_path.canonicalize()?)
             .strip_prefix(&original_package)?
             .to_string_lossy()
             .as_ref(),

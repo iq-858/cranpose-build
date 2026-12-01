@@ -1,7 +1,7 @@
 use crate::{
     policy::{ReloadDecision, classify},
     toolchain,
-    workspace::{DevWorkspace, Metadata},
+    workspace::{DevWorkspace, Metadata, plain_path},
 };
 use anyhow::{Context, Result, bail};
 use cranpose_plugin_authoring::Catalog;
@@ -74,7 +74,7 @@ fn preview_target(
     lease: Option<&cranpose_plugin_cache::WorkspaceLease>,
 ) -> PathBuf {
     if options.hot_reload {
-        lease.map_or_else(|| session.join("target"), |lease| lease.artifacts_path())
+        lease.map_or_else(|| session.join("target"), |lease| plain_path(lease.artifacts_path()))
     } else {
         options.cache.join("target")
     }
@@ -153,8 +153,8 @@ pub fn run_with_cancel(
     let sequence = SystemTime::now().duration_since(UNIX_EPOCH)?.as_millis();
     let lease = if options.hot_reload {
         fs::create_dir_all(&options.cache)?;
-        let cache = options.cache.canonicalize()?;
-        let original = metadata.workspace_root.canonicalize()?;
+        let cache = plain_path(options.cache.canonicalize()?);
+        let original = plain_path(metadata.workspace_root.canonicalize()?);
         if cache.starts_with(&original) {
             bail!("development cache must be outside the application workspace");
         }
