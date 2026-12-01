@@ -1,0 +1,10 @@
+[package]
+name = "cranpose-counter"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[workspace]
+
+[dependencies]
+cranpose = { version = "0.22.4", features = ["desktop", "preview"] }

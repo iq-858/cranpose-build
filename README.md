@@ -17,6 +17,7 @@ cranpose-build init-ci
 cranpose-build build --platform mac --on github
 cranpose-build run --platform ios --on github --device <iPhone-UDID>
 cranpose-build build --platform web --release
+cranpose-build dev --manifest-path /path/to/app/Cargo.toml
 ```
 
 ## Platforms
@@ -201,6 +202,48 @@ loads and compiles each program of its first screen from that GLSL.
 `doctor --platform web` reports whether Chrome was found; `CHROME` names its
 executable. Without Chrome the build keeps the first module, and the page builds
 its first screen's pipelines in its first frame.
+
+## Hot reload
+
+`cranpose-build dev` runs a desktop application in a normal window and watches
+its source from a terminal. It needs no IDE and no JVM.
+
+```console
+cranpose-build dev
+cranpose-build dev --manifest-path ../my-app/Cargo.toml --features desktop,renderer-wgpu
+cranpose-build dev --example cards --preview
+cranpose-build dev --no-auto-rebuild
+cranpose-build --json dev
+```
+
+| Flag | Meaning |
+|---|---|
+| `--manifest-path <Cargo.toml>` | Application manifest, default `Cargo.toml`. |
+| `--package <name>` | Package to run. Resolved from the workspace when omitted. |
+| `--bin <name>` / `--example <name>` | Target to run. Resolved when omitted. Pass only one. |
+| `--features <f1,f2>` | Extra Cargo features. |
+| `--cache-dir <path>` | Private workspaces and downloaded tools. Defaults to an OS cache directory; a path inside the application workspace is rejected. |
+| `--preview` | Register `#[preview]` variants and recomposition counters. Studio uses this by default; terminal runs do not. |
+| `--no-hot-reload` | Run with Cargo watch-and-restart instead of live patching. |
+| `--no-watch` | Disable file watching. |
+| `--no-auto-rebuild` | Report structural edits without restarting the process. |
+| `--json` | Emit the `cranposeDev` JSON event stream used by editor extensions. |
+
+Saved literal edits (string, number, bool, char, color and `format!` text) update
+the running process without compilation and preserve `remember` state. Saved
+function-body edits inside composables are applied through Dioxus `dx` and
+Subsecond. Structural edits trigger an automatic rebuild and restart unless
+`--no-auto-rebuild` is set. A syntax error keeps the last valid process alive
+and recovers on the next valid save. Ctrl+C stops the compiler and the child
+application process tree. The application workspace and its `Cargo.lock` stay
+untouched: all instrumentation happens in a private copy.
+
+With `--json`, events use the same `{"cranposeDev": ...}` shape as Cranpose
+Studio: `preparing`, `toolchain`, `workspace`, `sourceMap`, `compiler`,
+`patching`, `valuesApplied`, `restartRequired`, `rebuildRequired`, `error`,
+`startupPhase`, `workspaceLease`, `dependencyCache` and `compilerAlias`.
+Without it, progress goes to stderr. Desktop targets supported by `dx` are in
+scope. Mobile and web hot reload are not.
 
 ## Development
 

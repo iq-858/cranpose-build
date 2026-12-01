@@ -1,5 +1,6 @@
 //! Local cross-platform builds with explicit toolchains and owned subprocesses.
 pub mod config;
+pub mod dev;
 pub mod download;
 pub mod engine;
 pub mod github;
@@ -10,6 +11,7 @@ pub mod tools;
 pub mod web;
 
 pub use config::{Config, Request};
+pub use dev::DevRequest;
 pub use engine::{Artifact, Event, build, plan, run};
 pub use platform::{Host, Platform};
 pub use process::Cancellation;
