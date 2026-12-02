@@ -120,6 +120,19 @@ fn saved_files_become_values_patches_or_rebuilds_with_reasons() {
 }
 
 #[test]
+fn watched_paths_survive_windows_canonicalization() {
+    let (_temp, workspace) = project();
+    let root = &workspace.original;
+    let source = root.join("src/main.rs");
+    assert!(source.is_file());
+    // Windows canonicalization prefixes absolute paths with `\\?\`. The root is
+    // stored without that prefix, so the watcher must strip it before comparing.
+    let canonical = source.canonicalize().expect("canonical source");
+    let relative = relevant_path(root, &root.join("target"), canonical);
+    assert_eq!(relative.as_deref(), Some(Path::new("src/main.rs")));
+}
+
+#[test]
 fn other_files_rebuild_only_when_their_content_changes() {
     let (_temp, workspace) = project();
     let compiled = compiled_sources(&workspace.sources);

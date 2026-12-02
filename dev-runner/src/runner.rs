@@ -563,8 +563,11 @@ fn relevant_path(
     target: &std::path::Path,
     path: PathBuf,
 ) -> Option<PathBuf> {
-    let relative = path.strip_prefix(root).ok()?;
-    if path.starts_with(target) || crate::workspace::ignored_path(relative) {
+    let root = plain_path(root.to_path_buf());
+    let target = plain_path(target.to_path_buf());
+    let path = plain_path(path);
+    let relative = path.strip_prefix(&root).ok()?;
+    if path.starts_with(&target) || crate::workspace::ignored_path(relative) {
         return None;
     }
     if !relative.extension().is_some_and(|extension| {
@@ -587,9 +590,9 @@ fn relevant_path(
     }) {
         return None;
     }
-    let path = path.canonicalize().unwrap_or(path);
-    let relative = path.strip_prefix(root).ok()?;
-    if path.starts_with(target) || crate::workspace::ignored_path(relative) {
+    let path = plain_path(path.canonicalize().unwrap_or(path));
+    let relative = path.strip_prefix(&root).ok()?;
+    if path.starts_with(&target) || crate::workspace::ignored_path(relative) {
         return None;
     }
     Some(relative.to_owned())

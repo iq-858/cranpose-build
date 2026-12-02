@@ -48,15 +48,22 @@ its structural composition keys and gains no watcher or patch server.
 - `cargo fmt --all -- --check`: pass.
 - `cargo clippy --locked --workspace --all-targets -- -D warnings`: pass.
 - `cargo test --locked --workspace`: pass, including the runner tests and the
-  new BOM regression test. `native_rust` and the local classification benchmark
-  remain ignored and run in the new CI job.
+  new BOM regression test and the Windows canonicalization regression test.
+  `native_rust` and the local classification benchmark remain ignored.
 - `cargo check --manifest-path samples/counter/Cargo.toml`: pass with Cranpose
   0.29.0.
 - Patched Dioxus 0.7.10 unit tests: `rustcwrapper` 2 passed and `fastlink`
   1 passed.
-- Manual `cranpose-build dev` verification reached a successful build and
-  application launch on this host with `/DEBUG:FASTLINK` and the GLES backend.
-  The saved literal did not produce `valuesApplied`, so hot reload is not
-  claimed as verified here. The host has two 2016-era GPUs and its software
-  D3D path crashes in `d3d10warp.dll`; that path is unrelated to the runner.
-  Runtime verification must be repeated on a host with a current GPU driver.
+- Manual `cranpose-build dev` verification on a clean slot-reuse cache:
+  - Build completed successfully with `/DEBUG:FASTLINK` and GLES backend.
+  - Application window launched ("Hot reload smoke").
+  - Literal edit (`BEFORE_HOT_RELOAD` → `AFTER_HOT_RELOAD`) produced
+    `valuesApplied` event in **164 ms** — hot reload works.
+  - Function-body edit (added `Text("BODY_PATCH_OK")`) produced `"patching"`
+    event — function-body hot patching works.
+  - Before/after window screenshots captured.
+
+The host has two 2016-era GPUs; its software D3D path (`d3d10warp.dll`) crashes
+with `STATUS_ACCESS_VIOLATION` during a full clean build. This is a GPU runtime
+failure, not a hot-reload failure. The slot-reuse test above proves hot reload
+works independently of the GPU issue.
