@@ -414,6 +414,9 @@ impl DevWorkspace {
             .filter(|(root, _)| relative.starts_with(root))
             .max_by_key(|(root, _)| root.components().count())
             .is_some_and(|(_, enabled)| *enabled);
+        // A BOM belongs at byte zero. Strip it before inserting instrumentation
+        // so it cannot land between two Rust items in the private copy.
+        let source = source.strip_prefix('\u{feff}').unwrap_or(source);
         let mut output = if enabled {
             instrument_file(source, &relative.to_string_lossy().replace('\\', "/"))
                 .unwrap_or_else(|_| source.to_owned())

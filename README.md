@@ -245,6 +245,11 @@ Studio: `preparing`, `toolchain`, `workspace`, `sourceMap`, `compiler`,
 Without it, progress goes to stderr. Desktop targets supported by `dx` are in
 scope. Mobile and web hot reload are not.
 
+`CRANPOSE_DX` selects a specific Dioxus 0.7.10 executable. On Windows, long
+Cargo command lines need the response-file fix documented in
+[docs/dx-0.7.10-argfile.md](docs/dx-0.7.10-argfile.md); the document includes
+the upstream issue, the reproducible patch and the build commands.
+
 ## Development
 
 ```console

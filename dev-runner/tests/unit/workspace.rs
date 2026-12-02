@@ -76,6 +76,34 @@ fn development_copy_preserves_every_original_byte() {
 }
 
 #[test]
+fn instrumentation_removes_a_byte_order_mark_from_the_private_copy() {
+    let temp = tempfile::tempdir().expect("temp");
+    let root = temp.path().join("app");
+    fs::create_dir_all(root.join("src")).expect("source directory");
+    fs::write(
+        root.join("Cargo.toml"),
+        "[package]\nname='app'\nversion='0.1.0'\n[dependencies]\ncranpose='0.1'\n",
+    )
+    .expect("manifest");
+    let source = "\u{feff}#[cranpose::composable]\nfn App() {}\nfn main() {}\n";
+    fs::write(root.join("src/main.rs"), source).expect("source");
+    let workspace = DevWorkspace::prepare(
+        &metadata(&root),
+        &temp.path().join("cache/project"),
+        &temp.path().join("cache/macros"),
+    )
+    .expect("prepare");
+    let copied =
+        fs::read_to_string(workspace.directory.join("src/main.rs")).expect("private source");
+    assert!(!copied.starts_with('\u{feff}'));
+    assert!(syn::parse_file(&copied).is_ok(), "{copied}");
+    assert_eq!(
+        fs::read_to_string(root.join("src/main.rs")).expect("original source"),
+        source
+    );
+}
+
+#[test]
 fn plain_preview_has_no_reload_runtime_and_external_dependencies_still_resolve() {
     let temp = tempfile::tempdir().expect("temp");
     let root = temp.path().join("app");
@@ -396,6 +424,7 @@ fn the_runtime_effect_follows_the_application_cranpose() {
         ("0.19.9", true),
         ("0.20.0", false),
         ("0.22.4", false),
+        ("0.29.0", false),
     ] {
         fs::write(
             root.path().join("Cargo.lock"),

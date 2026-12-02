@@ -74,7 +74,10 @@ fn preview_target(
     lease: Option<&cranpose_plugin_cache::WorkspaceLease>,
 ) -> PathBuf {
     if options.hot_reload {
-        lease.map_or_else(|| session.join("target"), |lease| plain_path(lease.artifacts_path()))
+        lease.map_or_else(
+            || session.join("target"),
+            |lease| plain_path(lease.artifacts_path()),
+        )
     } else {
         options.cache.join("target")
     }
@@ -248,7 +251,7 @@ pub fn run_with_cancel(
                 serde_json::json!({"cranposeDev":"compilerAlias", "path":dx})
             );
         }
-        let mut command = Command::new(dx);
+        let mut command = Command::new(&dx);
         command.args([
             "serve",
             "--hot-patch",

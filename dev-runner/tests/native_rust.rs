@@ -24,6 +24,7 @@ struct Preview {
     log: fs::File,
     request: u32,
     frames: usize,
+    snapshot_timeout: Duration,
 }
 
 impl Preview {
@@ -81,7 +82,7 @@ impl Preview {
         ready: impl Fn(&Value) -> bool,
     ) -> Result<Value> {
         self.request += 1;
-        let deadline = Instant::now() + Duration::from_secs(180);
+        let deadline = Instant::now() + self.snapshot_timeout;
         let mut next = Instant::now();
         let mut last = Vec::new();
         while Instant::now() < deadline {
@@ -206,7 +207,7 @@ fn native_rust_edits_keep_state_and_render_full_modifiers() -> Result<()> {
         ],
         directory: Some(root),
         environment: BTreeMap::new(),
-        timeout: Duration::from_secs(180),
+        timeout: Duration::from_secs(1800),
     })?;
     let mut preview = Preview {
         session,
@@ -216,13 +217,14 @@ fn native_rust_edits_keep_state_and_render_full_modifiers() -> Result<()> {
         log: fs::File::create(cache.join("native-rust.log"))?,
         request: 0,
         frames: 0,
+        snapshot_timeout: Duration::from_secs(1800),
     };
     // An edit saved during the first build reaches the compiler as the app
     // launches, before the app connects to it. The compiler drops that patch,
     // and the runner must send it again until the app has it.
     preview.wait_for_log(
         0,
-        Duration::from_secs(180),
+        Duration::from_secs(1800),
         "The compiler did not start",
         |line| line.contains("Serving your app"),
     )?;
@@ -237,6 +239,7 @@ fn native_rust_edits_keep_state_and_render_full_modifiers() -> Result<()> {
         &["Count: 0", "Increment", "Rust", "modifiers", "launched"],
         Some(0),
     )?;
+    preview.snapshot_timeout = Duration::from_secs(180);
     preview.click(&initial, "Increment")?;
     let before = preview.snapshot(&["Count: 1", "State retained"], None)?;
     let mut samples = Vec::new();

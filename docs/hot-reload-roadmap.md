@@ -90,6 +90,9 @@ surface and a rejection test that proves the old path is gone.
 Owner: runner.
 
 - Pin one `dx` version per runner release; verify SHA-256 before execution.
+- On Windows, expand Cargo `@argfile` input before captures and use response
+  files for long replay commands. Keep the patch and regression tests in
+  `docs/dx-0.7.10-argfile.patch` until the upstream fix ships.
 - Retry a dropped patch once with a bounded delay, then mark `restartRequired`.
 - Keep `remember` state across a patch by matching scopes through the structural
   keys from the core feature.
