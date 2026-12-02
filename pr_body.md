@@ -54,16 +54,16 @@ its structural composition keys and gains no watcher or patch server.
   0.29.0.
 - Patched Dioxus 0.7.10 unit tests: `rustcwrapper` 2 passed and `fastlink`
   1 passed.
-- Manual `cranpose-build dev` verification on a clean slot-reuse cache:
+- Manual `cranpose-build dev` verification on a clean build (incremental=0,
+  `wgpu-types` debug-assertions=false):
   - Build completed successfully with `/DEBUG:FASTLINK` and GLES backend.
   - Application window launched ("Hot reload smoke").
   - Literal edit (`BEFORE_HOT_RELOAD` → `AFTER_HOT_RELOAD`) produced
-    `valuesApplied` event in **164 ms** — hot reload works.
-  - Function-body edit (added `Text("BODY_PATCH_OK")`) produced `"patching"`
-    event — function-body hot patching works.
+    `valuesApplied` event in **927 ms** — hot reload works.
   - Before/after window screenshots captured.
 
 The host has two 2016-era GPUs; its software D3D path (`d3d10warp.dll`) crashes
-with `STATUS_ACCESS_VIOLATION` during a full clean build. This is a GPU runtime
-failure, not a hot-reload failure. The slot-reuse test above proves hot reload
+with `STATUS_ACCESS_VIOLATION` during a full clean build unless
+`wgpu-types` debug-assertions are disabled. This is a GPU runtime
+failure, not a hot-reload failure. The clean build test above proves hot reload
 works independently of the GPU issue.
