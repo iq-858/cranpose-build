@@ -76,19 +76,37 @@ pub fn run(request: &DevRequest, cancel: &Cancellation) -> Result<()> {
             .unwrap_or_else(|| project.binary(&metadata_request))?;
         (bin, "bin")
     };
+    // `original` is the Cargo workspace root, not `manifest.parent()`, so
+    // workspace-member manifests are handled correctly. `plain_path` strips
+    // Windows extended-length prefixes so containment checks compare reliably.
+    let original = cranpose_dev_runner::workspace::plain_path(
+        root.canonicalize().unwrap_or_else(|_| root.clone()),
+    );
     let cache = request
         .cache_dir
         .clone()
-        .unwrap_or_else(|| std::env::temp_dir().join("cranpose-build-dev"));
-    let cache = cache.canonicalize().unwrap_or_else(|_| {
-        std::fs::create_dir_all(&cache).expect("create development cache");
-        cache
-            .canonicalize()
-            .expect("canonicalize development cache")
-    });
-    let original = root.canonicalize().unwrap_or(root);
-    if cache.starts_with(&original) {
+        .unwrap_or_else(|| crate::tools::managed_root().join("dev"));
+    let cache = cranpose_dev_runner::workspace::plain_path(cache);
+    // Check containment BEFORE creating any directory; reject instead of
+    // mutating the workspace, and never panic on I/O errors.
+    let cache_absolute = if cache.is_absolute() {
+        cache.clone()
+    } else {
+        std::env::current_dir()
+            .context("resolve current directory")?
+            .join(&cache)
+    };
+    if cache_absolute.starts_with(&original) {
         bail!("development cache must be outside the application workspace");
+    }
+    std::fs::create_dir_all(&cache_absolute).context("create development cache")?;
+    let cache = cranpose_dev_runner::workspace::plain_path(
+        cache_absolute
+            .canonicalize()
+            .context("canonicalize development cache")?,
+    );
+    if cache.starts_with(&original) {
+        bail!("development cache resolves inside the application workspace");
     }
 
     let stop = Arc::new(AtomicBool::new(false));

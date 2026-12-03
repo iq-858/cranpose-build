@@ -10,6 +10,18 @@ use std::{
 /// The compiler and runtime protocol version tested together by the plugin.
 pub const VERSION: &str = "0.7.10";
 
+fn download_agent() -> ureq::Agent {
+    use std::time::Duration;
+    ureq::Agent::config_builder()
+        .https_only(true)
+        .timeout_global(Some(Duration::from_secs(180)))
+        .timeout_connect(Some(Duration::from_secs(10)))
+        .timeout_recv_response(Some(Duration::from_secs(10)))
+        .timeout_recv_body(Some(Duration::from_secs(120)))
+        .build()
+        .into()
+}
+
 /// Resolves a verified compiler from the plugin cache, downloading it on first use.
 pub fn ensure(cache: &Path) -> Result<PathBuf> {
     if let Some(path) = std::env::var_os("CRANPOSE_DX") {
@@ -29,18 +41,12 @@ pub fn ensure(cache: &Path) -> Result<PathBuf> {
     let url = format!(
         "https://github.com/DioxusLabs/dioxus/releases/download/v{VERSION}/dx-{target}.zip"
     );
-    let mut response = ureq::get(&url).call()?;
-    if response.status().as_u16() >= 400 {
-        bail!("download failed with status {}", response.status());
-    }
+    let mut response = download_agent().get(&url).call()?;
     let bytes = response
         .body_mut()
         .with_config()
         .limit(256 * 1024 * 1024)
         .read_to_vec()?;
-    if bytes.len() > 256 * 1024 * 1024 {
-        bail!("hot-patch compiler archive is too large");
-    }
     verify_archive(&bytes, expected)?;
     let mut archive = zip::ZipArchive::new(Cursor::new(bytes))?;
     let index = (0..archive.len())

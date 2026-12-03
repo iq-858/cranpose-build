@@ -132,16 +132,37 @@ fn plain_preview_has_no_reload_runtime_and_external_dependencies_still_resolve()
     assert!(private["dependencies"].get("cranpose-dev-macros").is_none());
     assert_eq!(
         private["dependencies"]["shared"]["path"].as_str(),
-        temp.path()
-            .join("shared")
-            .canonicalize()
-            .expect("canonical")
-            .to_str()
+        plain_path(
+            temp.path()
+                .join("shared")
+                .canonicalize()
+                .expect("canonical")
+        )
+        .to_str()
     );
     assert_eq!(
         fs::read_to_string(root.join("Cargo.toml")).expect("original"),
         manifest
     );
+}
+
+#[test]
+fn plain_path_strips_windows_extended_length_and_unc_prefixes() {
+    #[cfg(windows)]
+    {
+        assert_eq!(
+            plain_path(PathBuf::from(r"\\?\C:\repo\app")),
+            PathBuf::from(r"C:\repo\app")
+        );
+        // `\\?\UNC\server\share` must become `\\server\share`, not `UNC\server\share`.
+        assert_eq!(
+            plain_path(PathBuf::from(r"\\?\UNC\server\share\dir")),
+            PathBuf::from(r"\\server\share\dir")
+        );
+    }
+    // Ordinary paths are returned unchanged.
+    let plain = PathBuf::from("src").join("main.rs");
+    assert_eq!(plain_path(plain.clone()), plain);
 }
 
 #[test]

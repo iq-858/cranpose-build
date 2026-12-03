@@ -287,10 +287,10 @@ pub fn run_with_cancel(
         &format!("--{kind}"),
         &options.target,
     ]);
-    command.args([
-        "--features",
-        &features.into_iter().collect::<Vec<_>>().join(","),
-    ]);
+    let features = features.into_iter().collect::<Vec<_>>().join(",");
+    if !features.is_empty() {
+        command.args(["--features", &features]);
+    }
     command
         .current_dir(&workspace.directory)
         // Dioxus also cleans application fingerprints outside Cargo's build
@@ -396,10 +396,6 @@ pub fn run_with_cancel(
             if stale.is_none() {
                 emit("restartRequired", reason);
                 rebuild.request(reason, Instant::now() + REBUILD_DELAY);
-                if options.auto_rebuild {
-                    restart.store(true, Ordering::Release);
-                    stop.store(true, Ordering::Release);
-                }
             }
             if let (Outcome::Behind(reason), None) = (outcome, &stale) {
                 stale = Some(reason);
@@ -446,10 +442,6 @@ pub fn run_with_cancel(
             dirty.clear();
             emit("restartRequired", reason);
             rebuild.request(reason, Instant::now() + REBUILD_DELAY);
-            if options.auto_rebuild {
-                restart.store(true, Ordering::Release);
-                stop.store(true, Ordering::Release);
-            }
             continue;
         }
         if patches.building {
@@ -481,10 +473,6 @@ pub fn run_with_cancel(
         }) {
             emit("restartRequired", reason);
             rebuild.request(reason, Instant::now() + REBUILD_DELAY);
-            if options.auto_rebuild {
-                restart.store(true, Ordering::Release);
-                stop.store(true, Ordering::Release);
-            }
             continue;
         }
         rebuild.cancel();

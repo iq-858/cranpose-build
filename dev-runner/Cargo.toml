@@ -20,10 +20,10 @@ proc-macro2 = { version = "1", features = ["span-locations"] }
 quote = "1"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
-sha2 = "0.10"
+sha2 = "0.11"
 syn = { version = "3", features = ["full", "visit", "visit-mut"] }
 toml_edit = "0.25"
-ureq = { version = "3.4", features = ["json"] }
+ureq = "3.4"
 walkdir = "2"
 zip = { version = "4", default-features = false, features = ["deflate"] }
 

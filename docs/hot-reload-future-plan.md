@@ -397,6 +397,84 @@ Start with a feasibility prototype after desktop gates pass.
 - Reuse downloaded dependency artifacts.
 - Test WebGL2 and WebGPU render paths separately.
 
+## 7. PR review follow-ups (cranpose-build#39)
+
+The developer review on `cranpose-build#39` lists the following work. Each item
+is tracked here. "Done" items were implemented and have regression tests; "Open"
+items remain future work. This plan section is authoritative for scope; it
+overrides the conflicting "drop docs/hot-reload-future-plan.md" note in that
+review because the user asked to record reviewed work here.
+
+### 7.1 Correctness and concurrency
+
+1. **Cancellation race and dead Ctrl+C after auto-rebuild (`src/dev.rs`).**
+   Pass `&cranpose_plugin_process::Cancellation` directly to `run_with_cancel`;
+   return `Result<SessionOutcome>` (`Stopped` | `RebuildRequired { reason }`)
+   instead of mutating shared `stop`/`restart` atomics through a polling
+   thread. The restart must not store `stop=true` after `stop=false`. **Open.**
+2. **`auto_rebuild` bypasses `REBUILD_DELAY` and hides `rebuildRequired`.**
+   Trigger restart only when `rebuild.due(Instant::now())` fires, after emitting
+   `rebuildRequired`. Removed immediate `restart.store(true)`/`stop.store(true)`
+   at every `rebuild.request(...)` site. **Done.**
+3. **Raw JSON on non-`--json` terminal output and process-global `EMIT_JSON`.**
+   Replace `EMIT_JSON` and direct `println!` with a caller-supplied event
+   callback (matching `cranpose_build::engine::build(..., cancel, emit)`).
+   `--json`/Studio emits exact `{"cranposeDev": ...}` JSON to stdout; terminal
+   mode writes concise progress and rendered diagnostics to stderr. **Open.**
+4. **Windows `external_paths` regression and incomplete `plain_path`.**
+   `external_paths`/`external_inline_paths` now wrap `canonicalize()` with
+   `plain_path`. `plain_path` strips `\\?\UNC\` -> `\\` before `\\?\`.
+   `src/dev.rs` `original` uses `plain_path`. **Done.** `write_support`,
+   `WorkspaceLease::path()`/`stage_executable`, and `manifest`/`cache` passed
+   as `\\?\` still need verification. **Open.**
+5. **Cache validation mutates workspace, panics on I/O, defaults to `/tmp`.**
+   Check containment against Cargo `workspace_root` BEFORE `create_dir_all`;
+   never `expect`, return `Result`. Default cache moved to
+   `managed_root().join("dev")`. **Done.**
+6. **`ureq` download regression.** Restore bounded timeouts (global/connect/
+   recv) and `https_only(true)`. Removed dead `>= 400` and `> 256 MiB` checks
+   (ureq rejects them). Dropped unused `json` feature. **Done.** Check
+   `Cancellation` during download. **Open.**
+7. **Minor CLI/runner issues.** Omit `--features` when empty. **Done.** In
+   `--no-hot-reload`, do not leak `session-<pid>-<ts>` directories. **Open.**
+   Verify `--example <name>` exists in `project.package.targets`. **Open.**
+
+### 7.2 Dependencies and workspace boundaries
+
+1. **Avoid pulling `cranpose 0.22.4` + `wgpu` + `jni` (+4,088 lines / +436
+   packages).** `dev-runner` `[dev-dependencies]` currently pulls
+   `cranpose-plugin-host` -> `cranpose-plugin-gpu`, `cranpose-plugin-decorations`,
+   `cranpose-plugin-authoring-ui`, `cranpose`, `jni`. Keep `cranpose-build`
+   lean; test standalone `cranpose-build dev` here without
+   `cranpose-plugin-host`. **Open.**
+2. **Unify `sha2` on `0.11`.** Both `cranpose-build` and `dev-runner` use
+   `sha2 = "0.11"`. Hex digest emission updated. **Done.**
+3. **Optional `dev` feature on `cranpose-build`, default on.** Gate
+   `cranpose-dev-runner` behind `dev` so library consumers can opt out of
+   `syn`, `notify`, `dev-runner`. **Open.**
+
+### 7.3 CI, tests, and PR scope
+
+- **`hot-reload` CI job.** Add missing `mesa-vulkan-drivers`, `libxkbcommon-dev`,
+  `libwayland-dev` on Ubuntu. Keep matrix `[ubuntu-latest, macos-latest]` until
+  an upstream `dx` release fixes `@argfile` capture (`DioxusLabs/dioxus#6155`).
+  Set `timeout-minutes`. Keep `native_rust.rs` timeouts reasonable. **Open.**
+- **Integration test coverage (`tests/dev.rs`).** Add standalone
+  `cranpose-build dev` integration tests for launch without
+  `preview`/`CRANPOSE_EMBED_*`, live literal updates, function-body patches,
+  auto-rebuild, error recovery, cancellation. **Open.**
+- **Scope.** `pr_body.md`, `samples/counter/`, `docs/hot-reload-roadmap.md`,
+  `docs/dx-0.7.10-argfile.patch`, `docs/dx-0.7.10-argfile.md` are out of scope
+  for `#37`; track Windows `dx` `@argfile`/CodeView in a separate issue.
+  `/DEBUG:FASTLINK` is removed in Visual Studio 2026. **Open.**
+
+### 7.4 Good pieces to keep (already present)
+
+- UTF-8 BOM stripping before instrumentation + regression test.
+- Windows canonicalization regression test for `relevant_path`
+  (`plain_path` after `canonicalize()`). **Done.**
+- `preview: bool` defaulting to `true` in `RunOptions` serde.
+
 ### 6.5 Android and iOS
 
 Treat on-device binary patching as a separate research track.

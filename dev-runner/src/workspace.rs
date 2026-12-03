@@ -22,8 +22,14 @@ pub struct Metadata {
 /// receive ordinary paths.
 pub fn plain_path(path: PathBuf) -> PathBuf {
     #[cfg(windows)]
-    if let Some(rest) = path.to_string_lossy().strip_prefix("\\\\?\\") {
-        return PathBuf::from(rest);
+    {
+        let text = path.to_string_lossy().into_owned();
+        if let Some(rest) = text.strip_prefix("\\\\?\\UNC\\") {
+            return PathBuf::from(format!("\\\\{rest}"));
+        }
+        if let Some(rest) = text.strip_prefix("\\\\?\\") {
+            return PathBuf::from(rest);
+        }
     }
     path
 }
@@ -515,6 +521,7 @@ fn external_paths(table: &mut toml_edit::Table, base: &Path, original: &Path) {
             if let Some(path) = item
                 .as_str()
                 .and_then(|path| base.join(path).canonicalize().ok())
+                .map(plain_path)
                 .filter(|path| !path.starts_with(original))
             {
                 *item = value(path.to_string_lossy().as_ref());
@@ -536,6 +543,7 @@ fn external_inline_paths(table: &mut InlineTable, base: &Path, original: &Path) 
             if let Some(path) = item
                 .as_str()
                 .and_then(|path| base.join(path).canonicalize().ok())
+                .map(plain_path)
                 .filter(|path| !path.starts_with(original))
             {
                 *item = Value::from(path.to_string_lossy().as_ref());
