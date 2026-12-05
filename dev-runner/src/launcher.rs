@@ -1,4 +1,7 @@
-use crate::workspace::{DevWorkspace, Package, Target, plain_path};
+use crate::{
+    runner::Reporter,
+    workspace::{DevWorkspace, Package, Target, plain_path},
+};
 use anyhow::{Context, Result};
 use std::{fs, path::Path};
 use toml_edit::{Array, ArrayOfTables, DocumentMut, InlineTable, Item, Table, Value, value};
@@ -8,6 +11,7 @@ pub fn prepare(
     workspace: &mut DevWorkspace,
     package: &Package,
     target: &Target,
+    reporter: &Reporter,
 ) -> Result<Option<String>> {
     let Some(library) = package.targets.iter().find(|target| target.is_library()) else {
         return Ok(None);
@@ -115,9 +119,8 @@ pub fn prepare(
         .push(".cranpose-dev/launcher");
     fs::write(root_manifest, root.to_string())?;
     workspace.add_copy(relative_package.to_owned(), launcher.clone());
-    println!(
-        "{}",
-        serde_json::json!({"cranposeDev": "sourceMap", "private": launcher, "original": original_package})
+    reporter.studio(
+        serde_json::json!({"cranposeDev": "sourceMap", "private": launcher, "original": original_package}),
     );
     Ok(Some(name))
 }

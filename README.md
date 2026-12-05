@@ -245,10 +245,19 @@ Studio: `preparing`, `toolchain`, `workspace`, `sourceMap`, `compiler`,
 Without it, progress goes to stderr. Desktop targets supported by `dx` are in
 scope. Mobile and web hot reload are not.
 
-`CRANPOSE_DX` selects a specific Dioxus 0.7.10 executable. On Windows, long
-Cargo command lines need the response-file fix documented in
-[docs/dx-0.7.10-argfile.md](docs/dx-0.7.10-argfile.md); the document includes
-the upstream issue, the reproducible patch and the build commands.
+On Linux and macOS, the runner downloads and checksum-verifies the official
+Dioxus CLI 0.7.10 on first use, then reuses it from the development cache for
+desktop live patching. `CRANPOSE_DX` can select another Dioxus 0.7.10
+executable.
+
+The official Windows CLI 0.7.10 does not capture Rust arguments that Cargo
+passes through `@argfile`. Windows therefore uses Cargo watch-and-restart by
+default; the application window closes while it rebuilds and opens again. An
+explicit `CRANPOSE_DX` opts into a custom 0.7.10 executable, but that path is
+experimental and must contain a build that fixes the response-file issue.
+Until upstream `dx` supports it, Windows live patching is not supported. The
+temporary fallback still detects edits and rebuilds the app. Mobile and web
+hot reload remain out of scope.
 
 ## Development
 
@@ -257,6 +266,10 @@ cargo fmt --all --check
 cargo clippy --workspace --all-targets -- -D warnings
 cargo test --workspace
 ```
+
+The test suite drives `cranpose-build dev` with a fake compiler, so it needs no
+GPU and no downloaded `dx`. Library consumers that only build and package can
+skip the development runner with `default-features = false`.
 
 Tests compile/run a fixture, inspect packages, handle paths with spaces, preserve
 Cargo configuration and reject failed builds, invalid configuration and bad

@@ -4,8 +4,9 @@ use serde::Deserialize;
 use sha2::Digest;
 use std::{
     collections::BTreeMap,
+    ffi::OsString,
     fs,
-    path::{Path, PathBuf},
+    path::{Component, Path, PathBuf},
     process::Command,
 };
 use toml_edit::{DocumentMut, InlineTable, Item, Value, value};
@@ -32,6 +33,58 @@ pub fn plain_path(path: PathBuf) -> PathBuf {
         }
     }
     path
+}
+
+/// Resolves a directory that must stay outside the application's Cargo workspace.
+/// Missing leaf components are preserved after resolving the nearest existing
+/// ancestor, so symlinks and ordinary `..` paths cannot evade containment.
+pub fn resolve_external_directory(path: &Path, workspace_root: &Path) -> Result<PathBuf> {
+    let requested = if path.is_absolute() {
+        path.to_owned()
+    } else {
+        std::env::current_dir()?.join(path)
+    };
+    let requested = plain_path(requested);
+    let workspace_root = plain_path(workspace_root.canonicalize()?);
+    let mut existing = requested;
+    let mut missing = Vec::<OsString>::new();
+    let mut unresolved_parent = false;
+    let resolved = loop {
+        match existing.canonicalize() {
+            Ok(path) => {
+                if unresolved_parent {
+                    bail!("directory path traverses a parent after a missing component");
+                }
+                let mut path = plain_path(path);
+                for component in missing.iter().rev() {
+                    path.push(component);
+                }
+                break path;
+            }
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                let component = match existing.components().next_back() {
+                    Some(Component::Normal(name)) => name.to_owned(),
+                    Some(Component::CurDir) => OsString::from("."),
+                    Some(Component::ParentDir) => {
+                        unresolved_parent = true;
+                        OsString::from("..")
+                    }
+                    Some(Component::Prefix(_) | Component::RootDir) | None => {
+                        return Err(error).context("resolve directory path");
+                    }
+                };
+                missing.push(component);
+                if !existing.pop() {
+                    return Err(error).context("resolve directory path");
+                }
+            }
+            Err(error) => return Err(error).context("resolve directory path"),
+        }
+    };
+    if resolved.starts_with(&workspace_root) {
+        bail!("directory must be outside the application workspace");
+    }
+    Ok(resolved)
 }
 
 #[derive(Clone, Debug, Deserialize)]
@@ -280,11 +333,9 @@ impl DevWorkspace {
         hot_reload: bool,
     ) -> Result<Self> {
         let original = plain_path(metadata.workspace_root.canonicalize()?);
-        if directory.starts_with(&original) {
-            bail!("development cache must be outside the application workspace");
-        }
-        fs::create_dir_all(directory)?;
-        let directory = plain_path(directory.canonicalize()?);
+        let absolute = resolve_external_directory(directory, &original)?;
+        fs::create_dir_all(&absolute)?;
+        let directory = plain_path(absolute.canonicalize()?);
         if directory.starts_with(&original) {
             bail!("development cache resolves inside the application workspace");
         }

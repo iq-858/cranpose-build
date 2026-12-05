@@ -1,16 +1,9 @@
 //! Standalone development runner shared with Cranpose Studio.
 
-use anyhow::{Context, Result, bail};
-use cranpose_dev_runner::runner;
-use std::{
-    path::PathBuf,
-    sync::{
-        Arc,
-        atomic::{AtomicBool, Ordering},
-    },
-    thread,
-    time::Duration,
-};
+use anyhow::{Context, Result, bail, ensure};
+use cargo_metadata::TargetKind;
+use cranpose_dev_runner::runner::{self, Reporter, SessionOutcome};
+use std::path::PathBuf;
 
 use crate::{Cancellation, Host, Request, project};
 
@@ -50,10 +43,6 @@ pub fn run(request: &DevRequest, cancel: &Cancellation) -> Result<()> {
         .manifest_path
         .canonicalize()
         .context("find Cargo.toml")?;
-    let root = manifest
-        .parent()
-        .context("Cargo.toml has no parent directory")?
-        .to_owned();
     let metadata_request = Request {
         manifest: manifest.clone(),
         package: request.package.clone(),
@@ -66,6 +55,14 @@ pub fn run(request: &DevRequest, cancel: &Cancellation) -> Result<()> {
         device: None,
     };
     let project = project::Project::load(&metadata_request, cancel)?;
+    if let Some(example) = &request.example {
+        ensure!(
+            project.package.targets.iter().any(|target| {
+                target.name == *example && target.kind.contains(&TargetKind::Example)
+            }),
+            "Unknown example {example}"
+        );
+    }
     let (target, kind) = if let Some(example) = &request.example {
         (example.clone(), "example")
     } else {
@@ -76,55 +73,41 @@ pub fn run(request: &DevRequest, cancel: &Cancellation) -> Result<()> {
             .unwrap_or_else(|| project.binary(&metadata_request))?;
         (bin, "bin")
     };
-    // `original` is the Cargo workspace root, not `manifest.parent()`, so
+    // `original` is Cargo's workspace root, not `manifest.parent()`, so
     // workspace-member manifests are handled correctly. `plain_path` strips
     // Windows extended-length prefixes so containment checks compare reliably.
-    let original = cranpose_dev_runner::workspace::plain_path(
-        root.canonicalize().unwrap_or_else(|_| root.clone()),
+    let workspace_root = cranpose_dev_runner::workspace::plain_path(
+        project
+            .workspace_root
+            .canonicalize()
+            .context("resolve Cargo workspace root")?,
     );
     let cache = request
         .cache_dir
         .clone()
         .unwrap_or_else(|| crate::tools::managed_root().join("dev"));
-    let cache = cranpose_dev_runner::workspace::plain_path(cache);
-    // Check containment BEFORE creating any directory; reject instead of
-    // mutating the workspace, and never panic on I/O errors.
-    let cache_absolute = if cache.is_absolute() {
-        cache.clone()
-    } else {
-        std::env::current_dir()
-            .context("resolve current directory")?
-            .join(&cache)
-    };
-    if cache_absolute.starts_with(&original) {
-        bail!("development cache must be outside the application workspace");
-    }
-    std::fs::create_dir_all(&cache_absolute).context("create development cache")?;
+    let cache =
+        cranpose_dev_runner::workspace::resolve_external_directory(&cache, &workspace_root)?;
+    // Check containment before creating anything; canonicalize again
+    // afterwards to catch a changed symlink target.
+    std::fs::create_dir_all(&cache).context("create development cache")?;
     let cache = cranpose_dev_runner::workspace::plain_path(
-        cache_absolute
+        cache
             .canonicalize()
             .context("canonicalize development cache")?,
     );
-    if cache.starts_with(&original) {
+    if cache.starts_with(&workspace_root) {
         bail!("development cache resolves inside the application workspace");
     }
 
-    let stop = Arc::new(AtomicBool::new(false));
-    let restart = Arc::new(AtomicBool::new(false));
-    let token = Arc::clone(&stop);
-    let watcher = cancel.clone();
-    thread::spawn(move || {
-        while !watcher.is_cancelled() && !token.load(Ordering::Acquire) {
-            thread::sleep(Duration::from_millis(100));
-        }
-        token.store(true, Ordering::Release);
-    });
-
+    let reporter = if request.json {
+        Reporter::json()
+    } else {
+        Reporter::terminal()
+    };
     loop {
-        stop.store(false, Ordering::Release);
-        restart.store(false, Ordering::Release);
         let options = runner::RunOptions {
-            root: original.clone(),
+            root: workspace_root.clone(),
             package: project.package.name.to_string(),
             target: target.clone(),
             kind: kind.to_string(),
@@ -136,9 +119,10 @@ pub fn run(request: &DevRequest, cancel: &Cancellation) -> Result<()> {
             json: request.json,
             auto_rebuild: !request.no_auto_rebuild,
         };
-        runner::run_with_cancel(options, Arc::clone(&stop), Arc::clone(&restart))?;
-        if !restart.load(Ordering::Acquire) || cancel.is_cancelled() {
-            break;
+        match runner::run_with_cancel(options, cancel, &reporter)? {
+            SessionOutcome::Stopped => break,
+            SessionOutcome::RebuildRequired if cancel.is_cancelled() => break,
+            SessionOutcome::RebuildRequired => {}
         }
     }
     Ok(())

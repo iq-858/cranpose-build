@@ -28,5 +28,4 @@ walkdir = "2"
 zip = { version = "4", default-features = false, features = ["deflate"] }
 
 [dev-dependencies]
-cranpose-plugin-host.workspace = true
 tempfile = "3"

@@ -1,10 +1,11 @@
 use crate::{
     policy::{ReloadDecision, classify},
     toolchain,
-    workspace::{DevWorkspace, Metadata, plain_path},
+    workspace::{DevWorkspace, Metadata, plain_path, resolve_external_directory},
 };
 use anyhow::{Context, Result, bail};
 use cranpose_plugin_authoring::Catalog;
+use cranpose_plugin_process::Cancellation;
 use cranpose_plugin_watch::{BatchPolicy, ChangeQueue};
 use notify::Watcher;
 use serde::{Deserialize, Serialize};
@@ -17,11 +18,7 @@ use std::{
     io::{BufRead, BufReader},
     path::{Path, PathBuf},
     process::{Command, Stdio},
-    sync::{
-        Arc,
-        atomic::{AtomicBool, Ordering},
-        mpsc,
-    },
+    sync::{Arc, mpsc},
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 
@@ -66,7 +63,125 @@ fn json_by_default() -> bool {
     true
 }
 
-static EMIT_JSON: AtomicBool = AtomicBool::new(true);
+/// How a preview session ended.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SessionOutcome {
+    /// The caller cancelled the session.
+    Stopped,
+    /// `auto_rebuild` ended the session; start a new one against the workspace.
+    RebuildRequired,
+}
+
+/// An event for the caller: Studio JSON or terminal text.
+#[derive(Clone, Debug)]
+pub enum Event {
+    /// A progress event with a Studio kind and a readable message.
+    Status { kind: String, message: String },
+    /// A Studio protocol object with fields beyond a kind and message.
+    Studio(serde_json::Value),
+    /// A line of compiler output with private paths mapped to the original.
+    Output(String),
+}
+
+/// Delivers runner events. Without a callback, Studio JSON goes to stdout and
+/// terminal text goes to stderr.
+#[derive(Clone)]
+pub struct Reporter {
+    json: bool,
+    callback: Option<Arc<dyn Fn(Event) + Send + Sync>>,
+}
+impl Reporter {
+    /// Writes the Studio JSON event stream to stdout.
+    pub fn json() -> Self {
+        Self {
+            json: true,
+            callback: None,
+        }
+    }
+    /// Writes progress and rendered compiler diagnostics to stderr.
+    pub fn terminal() -> Self {
+        Self {
+            json: false,
+            callback: None,
+        }
+    }
+    /// Sends every event to `callback`; `json` keeps raw compiler lines.
+    pub fn callback(json: bool, callback: impl Fn(Event) + Send + Sync + 'static) -> Self {
+        Self {
+            json,
+            callback: Some(Arc::new(callback)),
+        }
+    }
+    fn status(&self, kind: &str, message: impl Into<String>) {
+        self.publish(Event::Status {
+            kind: kind.to_owned(),
+            message: message.into(),
+        });
+    }
+    pub(crate) fn studio(&self, value: serde_json::Value) {
+        self.publish(Event::Studio(value));
+    }
+    fn output(&self, line: String) {
+        self.publish(Event::Output(line));
+    }
+    fn publish(&self, event: Event) {
+        if let Some(callback) = &self.callback {
+            callback(event);
+            return;
+        }
+        if self.json {
+            match event {
+                Event::Status { kind, message } => println!(
+                    "{}",
+                    serde_json::json!({"cranposeDev": kind, "message": message})
+                ),
+                Event::Studio(value) => println!("{value}"),
+                Event::Output(line) => {
+                    let Ok(value) = serde_json::from_str::<serde_json::Value>(&line) else {
+                        return;
+                    };
+                    let is_diagnostic = value["$message_type"] == "diagnostic"
+                        || value["reason"] == "compiler-message"
+                        || value["level"] == "error"
+                        || value["level"] == "ERROR";
+                    if is_diagnostic {
+                        let message = value["message"]
+                            .as_str()
+                            .or_else(|| value["message"]["message"].as_str())
+                            .unwrap_or("compiler error");
+                        println!(
+                            "{}",
+                            serde_json::json!({"cranposeDev": "error", "message": plain(message)})
+                        );
+                    }
+                }
+            }
+        } else {
+            match event {
+                Event::Status { message, .. } => eprintln!("{message}"),
+                Event::Studio(value) => {
+                    let kind = value["cranposeDev"].as_str().unwrap_or_default();
+                    eprintln!("{kind}");
+                }
+                Event::Output(line) => eprintln!("{}", terminal_output(&line)),
+            }
+        }
+    }
+}
+
+/// Renders a compiler JSON line as text instead of printing the raw object.
+fn terminal_output(line: &str) -> String {
+    let Ok(value) = serde_json::from_str::<serde_json::Value>(line) else {
+        return plain(line);
+    };
+    let message = value["message"]
+        .as_str()
+        .or_else(|| value["message"]["message"].as_str());
+    match message {
+        Some(message) => plain(message),
+        None => plain(line),
+    }
+}
 
 fn preview_target(
     options: &RunOptions,
@@ -83,27 +198,32 @@ fn preview_target(
     }
 }
 
-/// Runs an isolated debug preview and installs this process's Ctrl+C handler.
-///
-/// Keep this wrapper for callers that own the signal handler. The standalone
-/// CLI uses [`run_with_cancel`] with its own cancellation token.
+/// Runs a Studio preview and installs this process's Ctrl+C handler.
 pub fn run(options: RunOptions) -> Result<()> {
-    let stop = Arc::new(AtomicBool::new(false));
-    let signal = Arc::clone(&stop);
-    ctrlc::set_handler(move || signal.store(true, Ordering::Release))?;
-    run_with_cancel(options, stop, Arc::new(AtomicBool::new(false)))
+    let cancel = Cancellation::default();
+    let signal = cancel.clone();
+    ctrlc::set_handler(move || signal.cancel())?;
+    run_with_cancel(options, &cancel, &Reporter::json())?;
+    Ok(())
 }
 
-/// Runs an isolated debug preview driven by the caller's cancellation token.
-///
-/// `restart` is set when `auto_rebuild` asks this session to end so the caller
-/// can start a fresh session against the cached workspace.
+/// Runs an isolated debug preview until the caller cancels or a rebuild is due.
 pub fn run_with_cancel(
-    options: RunOptions,
-    stop: Arc<AtomicBool>,
-    restart: Arc<AtomicBool>,
-) -> Result<()> {
-    EMIT_JSON.store(options.json, Ordering::Relaxed);
+    mut options: RunOptions,
+    cancel: &Cancellation,
+    reporter: &Reporter,
+) -> Result<SessionOutcome> {
+    // The stock Dioxus 0.7.10 release misses rustc arguments passed through
+    // Cargo response files on Windows. Keep a safe fallback unless the user
+    // explicitly selected a custom compiler with CRANPOSE_DX.
+    #[cfg(windows)]
+    if options.hot_reload && std::env::var_os("CRANPOSE_DX").is_none() {
+        reporter.status(
+            "hotReloadFallback",
+            "Stock Dioxus 0.7.10 cannot capture Windows @argfile arguments; using Cargo watch-and-restart",
+        );
+        options.hot_reload = false;
+    }
     if !matches!(options.kind.as_str(), "bin" | "example") {
         bail!("preview target must be a binary or example");
     }
@@ -113,16 +233,15 @@ pub fn run_with_cancel(
     let mut measured = |name: &str| {
         let now = Instant::now();
         if profile {
-            println!(
-                "{}",
+            reporter.studio(
                 serde_json::json!({"cranposeDev":"startupPhase", "phase":name,
                 "durationMs":(now-phase).as_secs_f64()*1000.0,
-                "elapsedMs":(now-started).as_secs_f64()*1000.0})
+                "elapsedMs":(now-started).as_secs_f64()*1000.0}),
             );
         }
         phase = now;
     };
-    emit(
+    reporter.status(
         "preparing",
         "Copying the project to a private build directory",
     );
@@ -153,17 +272,25 @@ pub fn run_with_cancel(
     if options.preview {
         features.insert(format!("{alias}/preview"));
     }
+    let original = plain_path(metadata.workspace_root.canonicalize()?);
+    let cache = resolve_external_directory(&options.cache, &original)?;
+    fs::create_dir_all(&cache).context("create development cache")?;
+    options.cache = plain_path(
+        cache
+            .canonicalize()
+            .context("canonicalize development cache")?,
+    );
+    if options.cache.starts_with(&original) {
+        bail!("development cache resolves inside the application workspace");
+    }
     let sequence = SystemTime::now().duration_since(UNIX_EPOCH)?.as_millis();
     let lease = if options.hot_reload {
-        fs::create_dir_all(&options.cache)?;
-        let cache = plain_path(options.cache.canonicalize()?);
-        let original = plain_path(metadata.workspace_root.canonicalize()?);
-        if cache.starts_with(&original) {
-            bail!("development cache must be outside the application workspace");
-        }
         let mut identity = b"cranpose-dev-workspace-v1\0".to_vec();
         identity.extend_from_slice(original.as_os_str().as_encoded_bytes());
-        match cranpose_plugin_cache::WorkspaceLease::acquire(&cache.join("workspaces"), &identity) {
+        match cranpose_plugin_cache::WorkspaceLease::acquire(
+            &options.cache.join("workspaces"),
+            &identity,
+        ) {
             Ok(lease) => Some(lease),
             Err(error) => {
                 eprintln!("Reusable development workspace unavailable: {error}");
@@ -174,19 +301,25 @@ pub fn run_with_cancel(
         None
     };
     if profile {
-        println!(
-            "{}",
-            serde_json::json!({"cranposeDev":"workspaceLease", "reused":lease.as_ref().is_some_and(|lease| lease.reused())})
-        );
+        reporter.studio(serde_json::json!({"cranposeDev":"workspaceLease", "reused":lease.as_ref().is_some_and(|lease| lease.reused())}));
     }
-    let directory = lease
-        .as_ref()
-        .map(|lease| lease.path().to_owned())
-        .unwrap_or_else(|| {
-            options
-                .cache
-                .join(format!("session-{}-{sequence}", std::process::id()))
-        });
+    let directory = match &lease {
+        Some(lease) => plain_path(lease.path().to_owned()),
+        None if options.hot_reload => options
+            .cache
+            .join(format!("session-{}-{sequence}", std::process::id())),
+        // Watch-and-restart reuses one directory instead of one per restart.
+        None => options
+            .cache
+            .join(format!("session-{}", std::process::id())),
+    };
+    if !options.hot_reload {
+        match fs::remove_dir_all(&directory) {
+            Ok(()) => {}
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+            Err(error) => return Err(error.into()),
+        }
+    }
     let mut workspace = DevWorkspace::prepare_with_mode(
         &metadata,
         &directory,
@@ -199,7 +332,7 @@ pub fn run_with_cancel(
         features.insert(format!("{alias}/hot-reload"));
     }
     let launcher = if options.hot_reload {
-        crate::launcher::prepare(&mut workspace, package, target)?
+        crate::launcher::prepare(&mut workspace, package, target, reporter)?
     } else {
         None
     };
@@ -217,9 +350,8 @@ pub fn run_with_cancel(
         ) {
             Ok(cache) => {
                 if profile {
-                    println!(
-                        "{}",
-                        serde_json::json!({"cranposeDev":"dependencyCache", "hit":cache.hit})
+                    reporter.studio(
+                        serde_json::json!({"cranposeDev":"dependencyCache", "hit":cache.hit}),
                     );
                 }
                 Some(cache)
@@ -233,23 +365,19 @@ pub fn run_with_cancel(
         None
     };
     measured("dependencyCache");
-    println!(
-        "{}",
-        serde_json::json!({"cranposeDev": "workspace", "private": workspace.directory, "original": workspace.original})
-    );
+    reporter.studio(serde_json::json!(
+        {"cranposeDev": "workspace", "private": workspace.directory, "original": workspace.original}
+    ));
     let mut command = if options.hot_reload {
-        emit("toolchain", "Starting the compiler");
-        let dx = toolchain::ensure(&options.cache.join("tools"))?;
+        reporter.status("toolchain", "Starting the compiler");
+        let dx = plain_path(toolchain::ensure(&options.cache.join("tools"), cancel)?);
         // Keep the workspace wrapper path stable when a lease is reused.
         let dx = match &lease {
-            Some(lease) => lease.stage_executable(&dx)?,
+            Some(lease) => plain_path(lease.stage_executable(&dx)?),
             None => dx,
         };
         if profile {
-            println!(
-                "{}",
-                serde_json::json!({"cranposeDev":"compilerAlias", "path":dx})
-            );
+            reporter.studio(serde_json::json!({"cranposeDev":"compilerAlias", "path":dx}));
         }
         let mut command = Command::new(&dx);
         command.args([
@@ -318,16 +446,18 @@ pub fn run_with_cancel(
     let mut child = cranpose_plugin_process::Process::spawn_worker(command)
         .context("start development compiler")?;
     measured("compilerSpawn");
-    println!(
-        "{}",
-        serde_json::json!({"cranposeDev":"compiler", "pid":child.id()})
-    );
+    reporter.studio(serde_json::json!({"cranposeDev":"compiler", "pid":child.id()}));
     let (reports, compiler) = mpsc::channel();
     if let Some(stdout) = child.stdout.take() {
-        pump(stdout, workspace.source_maps(), reports.clone());
+        pump(
+            stdout,
+            workspace.source_maps(),
+            reports.clone(),
+            reporter.clone(),
+        );
     }
     if let Some(stderr) = child.stderr.take() {
-        pump(stderr, workspace.source_maps(), reports);
+        pump(stderr, workspace.source_maps(), reports, reporter.clone());
     }
     let changes = ChangeQueue::new(BatchPolicy {
         quiet: Duration::from_millis(60),
@@ -371,8 +501,9 @@ pub fn run_with_cancel(
     let mut stale: Option<String> = None;
     let mut patches = Patches::default();
     let mut resend: Option<Instant> = None;
+    let mut outcome = SessionOutcome::Stopped;
     loop {
-        if stop.load(Ordering::Acquire) {
+        if cancel.is_cancelled() {
             break;
         }
         if let Some(status) = child.try_wait()? {
@@ -394,7 +525,7 @@ pub fn run_with_cancel(
                 continue;
             };
             if stale.is_none() {
-                emit("restartRequired", reason);
+                reporter.status("restartRequired", reason.as_str());
                 rebuild.request(reason, Instant::now() + REBUILD_DELAY);
             }
             if let (Outcome::Behind(reason), None) = (outcome, &stale) {
@@ -402,10 +533,10 @@ pub fn run_with_cancel(
             }
         }
         if let Some(reason) = rebuild.due(Instant::now()) {
-            emit("rebuildRequired", &reason);
+            reporter.status("rebuildRequired", reason);
             if options.auto_rebuild {
-                restart.store(true, Ordering::Release);
-                stop.store(true, Ordering::Release);
+                outcome = SessionOutcome::RebuildRequired;
+                break;
             }
         }
         if stale.is_none() && resend.take_if(|at| Instant::now() >= *at).is_some() {
@@ -440,7 +571,7 @@ pub fn run_with_cancel(
         }
         if let Some(reason) = &stale {
             dirty.clear();
-            emit("restartRequired", reason);
+            reporter.status("restartRequired", reason.as_str());
             rebuild.request(reason, Instant::now() + REBUILD_DELAY);
             continue;
         }
@@ -457,21 +588,21 @@ pub fn run_with_cancel(
         let mut invalid = false;
         for (_, change) in &decisions {
             if let Change::Invalid(error) = change {
-                emit("error", error);
+                reporter.status("error", error.as_str());
                 invalid = true;
             }
         }
         if invalid {
             // Keep the syntax error visible; a rebuild waits for a parseable source.
             rebuild.cancel();
-            emit("restartRequired", "Fix the syntax error to continue");
+            reporter.status("restartRequired", "Fix the syntax error to continue");
             continue;
         }
         if let Some(reason) = decisions.iter().find_map(|(_, change)| match change {
             Change::Restart(reason) => Some(reason),
             _ => None,
         }) {
-            emit("restartRequired", reason);
+            reporter.status("restartRequired", reason.as_str());
             rebuild.request(reason, Instant::now() + REBUILD_DELAY);
             continue;
         }
@@ -509,11 +640,11 @@ pub fn run_with_cancel(
                     .is_ok_and(|v| v["accepted"] == true)
                 {
                     workspace.sources.insert(relative, source);
-                    emit("valuesApplied", "Values updated");
+                    reporter.status("valuesApplied", "Values updated");
                     continue;
                 }
             }
-            emit("patching", "Compiling the change");
+            reporter.status("patching", "Compiling the change");
             workspace.write_source(&relative, &source)?;
             workspace.sources.insert(relative.clone(), source.clone());
             patches.started(&relative);
@@ -541,7 +672,7 @@ pub fn run_with_cancel(
             Err(error) => eprintln!("Development workspace exit could not be confirmed: {error}"),
         }
     }
-    Ok(())
+    Ok(outcome)
 }
 
 /// Reject build/IDE noise before it can allocate queue entries or reset debounce.
@@ -590,10 +721,11 @@ fn pump(
     reader: impl std::io::Read + Send + 'static,
     maps: Vec<(PathBuf, PathBuf)>,
     reports: mpsc::Sender<Compiler>,
+    reporter: Reporter,
 ) {
     std::thread::spawn(move || {
         for line in BufReader::new(reader).lines().map_while(Result::ok) {
-            println!("{}", map_output(&line, &maps));
+            reporter.output(map_output(&line, &maps));
             if let Some(report) = compiler_report(&line) {
                 let _ = reports.send(report);
             }
@@ -908,14 +1040,3 @@ fn map_output(line: &str, maps: &[(PathBuf, PathBuf)]) -> String {
 #[cfg(test)]
 #[path = "../tests/unit/runner.rs"]
 mod tests;
-
-fn emit(kind: &str, message: &str) {
-    if EMIT_JSON.load(Ordering::Relaxed) {
-        println!(
-            "{}",
-            serde_json::json!({"cranposeDev": kind, "message": message})
-        );
-    } else {
-        eprintln!("{kind}: {message}");
-    }
-}

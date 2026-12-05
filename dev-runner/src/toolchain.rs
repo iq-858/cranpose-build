@@ -1,8 +1,9 @@
 use anyhow::{Context, Result, bail};
+use cranpose_plugin_process::Cancellation;
 use sha2::{Digest, Sha256};
 use std::{
     fs,
-    io::Cursor,
+    io::{Cursor, Read},
     path::{Path, PathBuf},
     process::Command,
 };
@@ -22,8 +23,31 @@ fn download_agent() -> ureq::Agent {
         .into()
 }
 
+/// The largest compiler archive the runner downloads, in bytes.
+const MAX_ARCHIVE: u64 = 256 * 1024 * 1024;
+
+/// Reads a download in chunks so Ctrl+C stops it before the body timeout.
+struct Download<'a, R> {
+    reader: R,
+    cancel: &'a Cancellation,
+}
+impl<R: Read> Read for Download<'_, R> {
+    fn read(&mut self, buffer: &mut [u8]) -> std::io::Result<usize> {
+        if self.cancel.is_cancelled() {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::Interrupted,
+                "hot-patch compiler download cancelled",
+            ));
+        }
+        self.reader.read(buffer)
+    }
+}
+
 /// Resolves a verified compiler from the plugin cache, downloading it on first use.
-pub fn ensure(cache: &Path) -> Result<PathBuf> {
+pub fn ensure(cache: &Path, cancel: &Cancellation) -> Result<PathBuf> {
+    if cancel.is_cancelled() {
+        bail!("hot-patch compiler download cancelled");
+    }
     if let Some(path) = std::env::var_os("CRANPOSE_DX") {
         let path = PathBuf::from(path);
         check_version(&path)?;
@@ -42,12 +66,25 @@ pub fn ensure(cache: &Path) -> Result<PathBuf> {
         "https://github.com/DioxusLabs/dioxus/releases/download/v{VERSION}/dx-{target}.zip"
     );
     let mut response = download_agent().get(&url).call()?;
-    let bytes = response
-        .body_mut()
-        .with_config()
-        .limit(256 * 1024 * 1024)
-        .read_to_vec()?;
+    if cancel.is_cancelled() {
+        bail!("hot-patch compiler download cancelled");
+    }
+    let mut bytes = Vec::new();
+    Download {
+        reader: response.body_mut().as_reader().take(MAX_ARCHIVE + 1),
+        cancel,
+    }
+    .read_to_end(&mut bytes)?;
+    if cancel.is_cancelled() {
+        bail!("hot-patch compiler download cancelled");
+    }
+    if bytes.len() as u64 > MAX_ARCHIVE {
+        bail!("hot-patch compiler archive is larger than 256 MiB");
+    }
     verify_archive(&bytes, expected)?;
+    if cancel.is_cancelled() {
+        bail!("hot-patch compiler extraction cancelled");
+    }
     let mut archive = zip::ZipArchive::new(Cursor::new(bytes))?;
     let index = (0..archive.len())
         .find(|index| {
@@ -58,6 +95,9 @@ pub fn ensure(cache: &Path) -> Result<PathBuf> {
             })
         })
         .context("compiler executable missing from release archive")?;
+    if cancel.is_cancelled() {
+        bail!("hot-patch compiler extraction cancelled");
+    }
     cranpose_plugin_cache::publish_executable(&path, archive.by_index(index)?, check_version)?;
     Ok(path)
 }

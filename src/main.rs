@@ -1,8 +1,6 @@
 use anyhow::Result;
 use clap::{Args, Parser, Subcommand, ValueEnum};
-use cranpose_build::{
-    Cancellation, DevRequest, Event, Host, Platform, Request, dev, engine, github, tools,
-};
+use cranpose_build::{Cancellation, Event, Host, Platform, Request, engine, github, tools};
 use std::{io::Write, path::PathBuf};
 
 #[derive(Parser)]
@@ -222,8 +220,9 @@ fn execute(cli: Cli, cancel: &Cancellation) -> Result<()> {
                 emit(cli.json, event)
             })?;
         }
-        Action::Dev(args) => dev::run(
-            &DevRequest {
+        #[cfg(feature = "dev")]
+        Action::Dev(args) => cranpose_build::dev::run(
+            &cranpose_build::DevRequest {
                 manifest_path: args.manifest_path,
                 package: args.package,
                 bin: args.bin,
@@ -238,6 +237,11 @@ fn execute(cli: Cli, cancel: &Cancellation) -> Result<()> {
             },
             cancel,
         )?,
+        #[cfg(not(feature = "dev"))]
+        Action::Dev(args) => {
+            let _ = args;
+            anyhow::bail!("`cranpose-build dev` needs the `dev` feature");
+        }
         Action::InitCi { manifest_path } => {
             let path = github::init(&manifest_path, cancel)?;
             println!("{}", path.display());

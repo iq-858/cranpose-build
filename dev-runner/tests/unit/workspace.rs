@@ -166,6 +166,36 @@ fn plain_path_strips_windows_extended_length_and_unc_prefixes() {
 }
 
 #[test]
+fn external_directory_resolution_rejects_workspace_paths_before_creation() {
+    let temp = tempfile::tempdir().expect("temp");
+    let workspace = temp.path().join("workspace");
+    fs::create_dir_all(&workspace).expect("workspace");
+    let cache = workspace
+        .join("..")
+        .join("workspace")
+        .join("uncreated-cache");
+    let error = resolve_external_directory(&cache, &workspace)
+        .expect_err("cache resolves inside workspace");
+    assert!(
+        error
+            .to_string()
+            .contains("outside the application workspace")
+    );
+    assert!(!workspace.join("uncreated-cache").exists());
+
+    let ambiguous = workspace
+        .join("missing")
+        .join("..")
+        .join("workspace")
+        .join("uncreated-cache");
+    assert!(
+        resolve_external_directory(&ambiguous, &workspace).is_err(),
+        "unresolved parent traversal must be rejected"
+    );
+    assert!(!workspace.join("uncreated-cache").exists());
+}
+
+#[test]
 fn explicit_library_types_receive_preview_helpers() {
     for kinds in [
         vec!["lib"],
@@ -225,9 +255,14 @@ fn explicit_library_types_receive_preview_helpers() {
             .find(|target| target.kind == ["bin"])
             .expect("binary");
         assert!(
-            crate::launcher::prepare(&mut workspace, package, binary)
-                .expect("launcher")
-                .is_some()
+            crate::launcher::prepare(
+                &mut workspace,
+                package,
+                binary,
+                &crate::runner::Reporter::terminal()
+            )
+            .expect("launcher")
+            .is_some()
         );
         assert_eq!(
             fs::read_to_string(root.join("src/lib.rs")).expect("original"),
@@ -277,7 +312,13 @@ fn private_example_launcher_preserves_dev_dependencies_and_library_features() {
     )
     .expect("private workspace");
     let package = &metadata.packages[0];
-    crate::launcher::prepare(&mut workspace, package, &package.targets[1]).expect("launcher");
+    crate::launcher::prepare(
+        &mut workspace,
+        package,
+        &package.targets[1],
+        &crate::runner::Reporter::terminal(),
+    )
+    .expect("launcher");
     let launcher = fs::read_to_string(
         workspace
             .directory

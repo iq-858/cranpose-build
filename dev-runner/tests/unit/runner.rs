@@ -3,31 +3,47 @@ use super::*;
 const APP: &str = "#[composable]\nfn App() {\n    Text(\"a\");\n    Text(12);\n}\n\nstruct Palette { accent: f32 }\n\nfn main() {}\n";
 
 #[test]
-#[ignore = "local classification benchmark; run with --ignored --nocapture"]
-fn profile_saved_values() {
-    let (_temp, mut workspace) = project();
-    let sample = include_str!("../../../samples/counter/src/gallery.rs");
-    let next = sample.replace(".padding(28.0)", ".padding(30.0)");
-    assert_ne!(sample, next);
-    workspace
-        .sources
-        .insert("src/main.rs".into(), sample.into());
-    let compiled = compiled_sources(&workspace.sources);
-    fs::write(workspace.original.join("src/main.rs"), next).expect("save");
-    let started = Instant::now();
-    for _ in 0..200 {
-        let Change::Values { catalog, .. } =
-            change(&workspace, &compiled, Path::new("src/main.rs"), true)
-        else {
-            panic!("expected literal update");
-        };
-        std::hint::black_box(catalog);
+fn terminal_output_renders_compiler_json_instead_of_raw_objects() {
+    for (line, text) in [
+        (
+            r#"{"$message_type":"diagnostic","level":"error","message":"cannot find function broken"}"#,
+            "cannot find function broken",
+        ),
+        (
+            "{\"level\":\"INFO\",\"message\":\"Hot-patching: \\u001b[32msrc/main.rs\\u001b[0m took \\u001b[33m623ms\\u001b[0m\"}",
+            "Hot-patching: src/main.rs took 623ms",
+        ),
+        ("   Compiling app v0.1.0", "   Compiling app v0.1.0"),
+    ] {
+        assert_eq!(terminal_output(line), text, "{line}");
     }
-    println!(
-        "saved-value analysis: {:.3} ms/edit (200 edits, {} bytes)",
-        started.elapsed().as_secs_f64() * 5.0,
-        sample.len()
-    );
+}
+
+#[test]
+fn reporter_delivers_source_maps_through_the_caller_callback() {
+    use std::sync::{Arc, Mutex};
+
+    let events = Arc::new(Mutex::new(Vec::new()));
+    let captured = events.clone();
+    let reporter = Reporter::callback(true, move |event| {
+        captured.lock().expect("events").push(event);
+    });
+
+    reporter.studio(serde_json::json!({
+        "cranposeDev": "sourceMap",
+        "private": "G:/cache/launcher",
+        "original": "G:/Hawsa"
+    }));
+
+    let events = events.lock().expect("events");
+    assert_eq!(events.len(), 1);
+    assert!(matches!(
+        &events[0],
+        Event::Studio(value)
+            if value["cranposeDev"] == "sourceMap"
+                && value["private"] == "G:/cache/launcher"
+                && value["original"] == "G:/Hawsa"
+    ));
 }
 
 fn project() -> (tempfile::TempDir, DevWorkspace) {
