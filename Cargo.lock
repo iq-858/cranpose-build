@@ -383,7 +383,7 @@ dependencies = [
 [[package]]
 name = "cranpose-plugin-authoring"
 version = "0.10.6"
-source = "git+https://github.com/samoylenkodmitry/cranpose-intellij-plugin-template?rev=2ca5bfd57b400c7c27040ed5079c9cdd4198ac91#2ca5bfd57b400c7c27040ed5079c9cdd4198ac91"
+source = "git+https://github.com/samoylenkodmitry/cranpose-intellij-plugin-template?rev=1c2fc276c0155bbf836a590cd10e68e742c0b996#1c2fc276c0155bbf836a590cd10e68e742c0b996"
 dependencies = [
  "anyhow",
  "hex",
@@ -399,7 +399,7 @@ dependencies = [
 [[package]]
 name = "cranpose-plugin-cache"
 version = "0.10.6"
-source = "git+https://github.com/samoylenkodmitry/cranpose-intellij-plugin-template?rev=2ca5bfd57b400c7c27040ed5079c9cdd4198ac91#2ca5bfd57b400c7c27040ed5079c9cdd4198ac91"
+source = "git+https://github.com/samoylenkodmitry/cranpose-intellij-plugin-template?rev=1c2fc276c0155bbf836a590cd10e68e742c0b996#1c2fc276c0155bbf836a590cd10e68e742c0b996"
 dependencies = [
  "anyhow",
  "hex",
@@ -410,7 +410,7 @@ dependencies = [
 [[package]]
 name = "cranpose-plugin-process"
 version = "0.10.6"
-source = "git+https://github.com/samoylenkodmitry/cranpose-intellij-plugin-template?rev=2ca5bfd57b400c7c27040ed5079c9cdd4198ac91#2ca5bfd57b400c7c27040ed5079c9cdd4198ac91"
+source = "git+https://github.com/samoylenkodmitry/cranpose-intellij-plugin-template?rev=1c2fc276c0155bbf836a590cd10e68e742c0b996#1c2fc276c0155bbf836a590cd10e68e742c0b996"
 dependencies = [
  "anyhow",
  "libproc",
@@ -421,7 +421,7 @@ dependencies = [
 [[package]]
 name = "cranpose-plugin-toolchain"
 version = "0.10.6"
-source = "git+https://github.com/samoylenkodmitry/cranpose-intellij-plugin-template?rev=2ca5bfd57b400c7c27040ed5079c9cdd4198ac91#2ca5bfd57b400c7c27040ed5079c9cdd4198ac91"
+source = "git+https://github.com/samoylenkodmitry/cranpose-intellij-plugin-template?rev=1c2fc276c0155bbf836a590cd10e68e742c0b996#1c2fc276c0155bbf836a590cd10e68e742c0b996"
 dependencies = [
  "cranpose-plugin-process",
 ]
@@ -429,7 +429,7 @@ dependencies = [
 [[package]]
 name = "cranpose-plugin-watch"
 version = "0.10.6"
-source = "git+https://github.com/samoylenkodmitry/cranpose-intellij-plugin-template?rev=2ca5bfd57b400c7c27040ed5079c9cdd4198ac91#2ca5bfd57b400c7c27040ed5079c9cdd4198ac91"
+source = "git+https://github.com/samoylenkodmitry/cranpose-intellij-plugin-template?rev=1c2fc276c0155bbf836a590cd10e68e742c0b996#1c2fc276c0155bbf836a590cd10e68e742c0b996"
 
 [[package]]
 name = "crc32fast"
