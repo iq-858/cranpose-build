@@ -36,7 +36,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # Windows waits for an upstream `dx` release that captures `@argfile`.
+        # Windows needs the patched dx described in docs/dx-0.7.10-argfile.md.
         os: [ubuntu-latest, macos-latest]
     runs-on: ${{ matrix.os }}
     steps:

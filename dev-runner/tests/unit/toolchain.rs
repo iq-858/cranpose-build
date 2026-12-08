@@ -13,6 +13,17 @@ fn covers_every_bundled_platform_and_rejects_unknown_hosts() {
 }
 
 #[test]
+fn prefers_an_installed_patched_compiler() {
+    let temp = tempfile::tempdir().expect("temporary directory");
+    assert!(patched(temp.path()).is_none());
+    let executable = if cfg!(windows) { "dx.exe" } else { "dx" };
+    let directory = patched_install_directory(temp.path()).expect("supported host");
+    std::fs::create_dir_all(&directory).expect("patch directory");
+    std::fs::write(directory.join(executable), b"compiler").expect("patched compiler");
+    assert_eq!(patched(temp.path()), Some(directory.join(executable)));
+}
+
+#[test]
 fn refuses_a_modified_download() {
     let bytes = b"verified archive";
     let digest: String = Sha256::digest(bytes)

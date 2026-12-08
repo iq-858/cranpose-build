@@ -251,13 +251,19 @@ desktop live patching. `CRANPOSE_DX` can select another Dioxus 0.7.10
 executable.
 
 The official Windows CLI 0.7.10 does not capture Rust arguments that Cargo
-passes through `@argfile`. Windows therefore uses Cargo watch-and-restart by
-default; the application window closes while it rebuilds and opens again. An
-explicit `CRANPOSE_DX` opts into a custom 0.7.10 executable, but that path is
-experimental and must contain a build that fixes the response-file issue.
-Until upstream `dx` supports it, Windows live patching is not supported. The
-temporary fallback still detects edits and rebuilds the app. Mobile and web
-hot reload remain out of scope.
+passes through `@argfile`. Windows therefore needs a patched 0.7.10 build,
+which you can install once into the development cache with
+
+```console
+cargo run -p cranpose-build-xtask -- dx
+```
+
+The runner prefers that executable. Without it, Windows uses Cargo
+watch-and-restart: the application window closes while it rebuilds and opens
+again. `CRANPOSE_DX` can select another Dioxus 0.7.10 executable. The fallback
+still detects edits and rebuilds the app. Mobile and web hot reload remain out
+of scope. The patch and its upstream references are described in
+[`docs/dx-0.7.10-argfile.md`](docs/dx-0.7.10-argfile.md).
 
 ## Development
 

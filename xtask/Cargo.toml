@@ -6,6 +6,7 @@ publish = false
 [dependencies]
 anyhow = "1"
 cranpose-build = { path = ".." }
+cranpose-dev-runner = { path = "../dev-runner" }
 [lints.rust]
 unsafe_code = "forbid"
 [lints.clippy]

@@ -214,13 +214,13 @@ pub fn run_with_cancel(
     reporter: &Reporter,
 ) -> Result<SessionOutcome> {
     // The stock Dioxus 0.7.10 release misses rustc arguments passed through
-    // Cargo response files on Windows. Keep a safe fallback unless the user
-    // explicitly selected a custom compiler with CRANPOSE_DX.
+    // Cargo response files on Windows. Keep a safe fallback unless a patched
+    // compiler or an explicit CRANPOSE_DX override is available.
     #[cfg(windows)]
-    if options.hot_reload && std::env::var_os("CRANPOSE_DX").is_none() {
+    if options.hot_reload && !toolchain::hot_patch_ready(&options.cache.join("tools")) {
         reporter.status(
             "hotReloadFallback",
-            "Stock Dioxus 0.7.10 cannot capture Windows @argfile arguments; using Cargo watch-and-restart",
+            "No Windows compiler that captures @argfile arguments is installed; run `cargo run -p cranpose-build-xtask -- dx` or set CRANPOSE_DX; using Cargo watch-and-restart",
         );
         options.hot_reload = false;
     }

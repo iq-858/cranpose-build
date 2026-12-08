@@ -43,6 +43,39 @@ impl<R: Read> Read for Download<'_, R> {
     }
 }
 
+/// The directory name of a locally built compiler that captures Cargo
+/// response files before hot patching.
+fn patched_directory(target: &str) -> String {
+    format!("dioxus-{VERSION}-patched-{target}")
+}
+
+/// Returns the locally built compiler with the response-file fix when installed.
+pub fn patched(cache: &Path) -> Option<PathBuf> {
+    let (target, _) = distribution(std::env::consts::OS, std::env::consts::ARCH).ok()?;
+    let executable = if cfg!(windows) { "dx.exe" } else { "dx" };
+    let path = cache.join(patched_directory(target)).join(executable);
+    path.is_file().then_some(path)
+}
+
+/// Whether function-body hot patches can capture Cargo's `@argfile` arguments.
+///
+/// The stock 0.7.10 release cannot do this on Windows, so the caller uses the
+/// watch-and-restart fallback unless a patched compiler or an explicit
+/// `CRANPOSE_DX` override is available.
+pub fn hot_patch_ready(cache: &Path) -> bool {
+    std::env::var_os("CRANPOSE_DX").is_some() || patched(cache).is_some()
+}
+
+/// The target triple of the running host.
+pub fn host_target() -> Result<&'static str> {
+    Ok(distribution(std::env::consts::OS, std::env::consts::ARCH)?.0)
+}
+
+/// Where [`patched`] expects the compiler inside a tools cache.
+pub fn patched_install_directory(tools: &Path) -> Result<PathBuf> {
+    Ok(tools.join(patched_directory(host_target()?)))
+}
+
 /// Resolves a verified compiler from the plugin cache, downloading it on first use.
 pub fn ensure(cache: &Path, cancel: &Cancellation) -> Result<PathBuf> {
     if cancel.is_cancelled() {
@@ -50,6 +83,10 @@ pub fn ensure(cache: &Path, cancel: &Cancellation) -> Result<PathBuf> {
     }
     if let Some(path) = std::env::var_os("CRANPOSE_DX") {
         let path = PathBuf::from(path);
+        check_version(&path)?;
+        return Ok(path);
+    }
+    if let Some(path) = patched(cache) {
         check_version(&path)?;
         return Ok(path);
     }
