@@ -1,5 +1,5 @@
 diff --git a/src/build/link.rs b/src/build/link.rs
-index e3edd5c..b78b934 100644
+index e3edd5c..8e78236 100644
 --- a/src/build/link.rs
 +++ b/src/build/link.rs
 @@ -15,9 +15,9 @@
@@ -44,8 +44,43 @@ index e3edd5c..b78b934 100644
          let output = cmd.output().await?;
          if !output.status.success() {
              let stderr = String::from_utf8_lossy(&output.stderr);
+@@ -843,10 +846,15 @@ impl BuildRequest {
+         .take(8)
+         .collect::<String>();
+ 
+-        // Check if we already have a cached object file
++        // Check if we already have a cached object file. An empty archive is not a valid
++        // cache entry: it happens when no workspace rlib contributed objects, and passing it
++        // to the linker later fails with "unknown file type", so treat it as missing.
+         let out_ar_path = exe.with_file_name(format!("libdeps-{hash_id}.a",));
+         let out_rlibs_list = exe.with_file_name(format!("rlibs-{hash_id}.txt"));
+-        let mut archive_has_contents = out_ar_path.exists();
++        let mut archive_has_contents = out_ar_path
++            .metadata()
++            .map(|metadata| metadata.len() > 0)
++            .unwrap_or(false);
+ 
+         // Use the rlibs list if it exists
+         let mut compiler_rlibs = std::fs::read_to_string(&out_rlibs_list)
+@@ -922,8 +930,14 @@ impl BuildRequest {
+             }
+ 
+             let bytes = out_ar.into_inner().context("Failed to finalize archive")?;
+-            std::fs::write(&out_ar_path, bytes).context("Failed to write archive")?;
+-            tracing::debug!("Wrote fat archive to {:?}", out_ar_path);
++            if archive_has_contents {
++                std::fs::write(&out_ar_path, bytes).context("Failed to write archive")?;
++                tracing::debug!("Wrote fat archive to {:?}", out_ar_path);
++            } else {
++                // Never leave an empty archive behind: a later run would treat it as a
++                // valid cache entry.
++                let _ = std::fs::remove_file(&out_ar_path);
++            }
+ 
+             // Run the ranlib command to index the archive. This slows down this process a bit,
+             // but is necessary for some linkers to work properly.
 diff --git a/src/build/request.rs b/src/build/request.rs
-index 2a41545..42336ba 100644
+index 2a41545..bc2c8a0 100644
 --- a/src/build/request.rs
 +++ b/src/build/request.rs
 @@ -199,8 +199,9 @@ use crate::{
@@ -83,7 +118,7 @@ index 2a41545..42336ba 100644
                  cmd.env_remove("RUSTC_WORKSPACE_WRAPPER");
                  cmd.env_remove("RUSTC_WRAPPER");
                  cmd.env_remove(DX_RUSTC_WRAPPER_ENV_VAR);
-@@ -1589,12 +1601,6 @@ impl BuildRequest {
+@@ -1589,13 +1601,12 @@ impl BuildRequest {
                          .iter()
                          .map(|(k, v)| (k.as_ref(), v)),
                  );
@@ -94,8 +129,14 @@ index 2a41545..42336ba 100644
 -                }
 -
                  cmd.envs(rustc_args.envs.iter().cloned());
++                // The captured jobserver belongs to the original cargo invocation and is
++                // long gone when a patch compiles, so rustc would warn and fall back to a
++                // single job. Drop it and let rustc choose its own parallelism.
++                cmd.env_remove("CARGO_MAKEFLAGS");
++                cmd.env_remove("MAKEFLAGS");
  
                  Ok(cmd)
+             }
 diff --git a/src/cli/link.rs b/src/cli/link.rs
 index c9afb9a..f5b4784 100644
 --- a/src/cli/link.rs

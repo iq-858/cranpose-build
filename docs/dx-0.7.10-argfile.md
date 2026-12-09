@@ -54,3 +54,23 @@ this option.
 
 The replacement happens in `LinkAction::run_link_inner`, so the initial link,
 the fat link and the thin patch link share the same captured arguments.
+
+## Thin patch builds
+
+The thin patch link replays the captured `rustc` environment. That environment
+contains `CARGO_MAKEFLAGS`, which points at the jobserver of the original Cargo
+invocation, and that process is long gone when a patch compiles. `rustc` then
+warns about the unreadable jobserver and falls back to one codegen job. The
+patch removes `CARGO_MAKEFLAGS` and `MAKEFLAGS` from the replayed environment so
+`rustc` uses its default parallelism. The regular link path already filters
+both variables.
+
+## Fat archive cache
+
+The fat link caches the archive of workspace rlib objects as
+`libdeps-<hash>.a` and reuses it when the file exists. When no workspace rlib
+contributes objects the archive is empty, but it was still written, and the
+next run treated the zero-byte file as a valid cache entry. Passing it to
+`rust-lld` fails with `unknown file type`. The patch treats an empty archive as
+missing and deletes it instead of writing it, so the cache can only contain
+usable archives.

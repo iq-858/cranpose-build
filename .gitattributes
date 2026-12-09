@@ -1,0 +1,2 @@
+# The dx patch must keep LF endings so `git apply --check` accepts it on every checkout.
+docs/*.patch text eol=lf

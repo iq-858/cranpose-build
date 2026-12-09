@@ -137,22 +137,8 @@ impl Reporter {
                 ),
                 Event::Studio(value) => println!("{value}"),
                 Event::Output(line) => {
-                    let Ok(value) = serde_json::from_str::<serde_json::Value>(&line) else {
-                        return;
-                    };
-                    let is_diagnostic = value["$message_type"] == "diagnostic"
-                        || value["reason"] == "compiler-message"
-                        || value["level"] == "error"
-                        || value["level"] == "ERROR";
-                    if is_diagnostic {
-                        let message = value["message"]
-                            .as_str()
-                            .or_else(|| value["message"]["message"].as_str())
-                            .unwrap_or("compiler error");
-                        println!(
-                            "{}",
-                            serde_json::json!({"cranposeDev": "error", "message": plain(message)})
-                        );
+                    if let Some(event) = output_event(&line) {
+                        println!("{event}");
                     }
                 }
             }
@@ -167,6 +153,32 @@ impl Reporter {
             }
         }
     }
+}
+
+/// Maps a compiler JSON line to the JSON event shown to Studio clients.
+/// Warnings stay warnings; only errors are reported as errors.
+fn output_event(line: &str) -> Option<serde_json::Value> {
+    let value = serde_json::from_str::<serde_json::Value>(line).ok()?;
+    let level = value["level"]
+        .as_str()
+        .or_else(|| value["message"]["level"].as_str())
+        .unwrap_or_default();
+    let diagnostic =
+        value["$message_type"] == "diagnostic" || value["reason"] == "compiler-message";
+    let error = level.eq_ignore_ascii_case("error");
+    if !diagnostic && !error {
+        return None;
+    }
+    let message = value["message"]
+        .as_str()
+        .or_else(|| value["message"]["message"].as_str())
+        .unwrap_or(if error {
+            "compiler error"
+        } else {
+            "compiler warning"
+        });
+    let kind = if error { "error" } else { "warning" };
+    Some(serde_json::json!({"cranposeDev": kind, "message": plain(message)}))
 }
 
 /// Renders a compiler JSON line as text instead of printing the raw object.
@@ -500,6 +512,8 @@ pub fn run_with_cancel(
     // Once the running process cannot follow its sources, only a rebuild helps.
     let mut stale: Option<String> = None;
     let mut patches = Patches::default();
+    // First source write of the patch in flight, for the end-to-end latency event.
+    let mut patch_started: Option<Instant> = None;
     let mut resend: Option<Instant> = None;
     let mut outcome = SessionOutcome::Stopped;
     loop {
@@ -515,8 +529,18 @@ pub fn run_with_cancel(
         let mut patch_finished = false;
         while let Ok(report) = compiler.try_recv() {
             let building = patches.building;
+            let patched = match &report {
+                Compiler::Patched(message) => Some(message.clone()),
+                _ => None,
+            };
             let outcome = patches.report(report);
             patch_finished |= building && !patches.building;
+            if let Some(message) = patched {
+                let elapsed = patch_started.take().map(|start| start.elapsed());
+                if reporter.json {
+                    reporter.status("patched", patched_message(&message, elapsed));
+                }
+            }
             let Some(outcome) = outcome else {
                 continue;
             };
@@ -645,6 +669,7 @@ pub fn run_with_cancel(
                 }
             }
             reporter.status("patching", "Compiling the change");
+            patch_started.get_or_insert(Instant::now());
             workspace.write_source(&relative, &source)?;
             workspace.sources.insert(relative.clone(), source.clone());
             patches.started(&relative);
@@ -741,7 +766,7 @@ pub(crate) enum Compiler {
     BuildFailed {
         compile_error: bool,
     },
-    Patched,
+    Patched(String),
     PatchFailed(String),
     /// The compiler dropped a patch before building it: the preview had not
     /// connected to it yet.
@@ -764,7 +789,7 @@ pub(crate) fn compiler_report(line: &str) -> Option<Compiler> {
         ))
     };
     match value["level"].as_str()? {
-        "INFO" if message.starts_with("Hot-patching:") => Some(Compiler::Patched),
+        "INFO" if message.starts_with("Hot-patching:") => Some(Compiler::Patched(message)),
         "INFO" if message.starts_with("Starting full rebuild") => Some(failure(
             message.trim_start_matches("Starting full rebuild: "),
         )),
@@ -783,6 +808,15 @@ pub(crate) fn compiler_report(line: &str) -> Option<Compiler> {
             Some(Compiler::PatchFailed("Previous build failed".into()))
         }
         _ => None,
+    }
+}
+
+/// The `patched` event's message: dx's own timing plus the end-to-end latency
+/// from the first source write.
+fn patched_message(message: &str, elapsed: Option<Duration>) -> String {
+    match elapsed {
+        Some(elapsed) => format!("{message} ({:.1}s end to end)", elapsed.as_secs_f64()),
+        None => message.to_owned(),
     }
 }
 
@@ -846,7 +880,7 @@ impl Patches {
                 self.compile_error = true;
                 None
             }
-            Compiler::Patched => {
+            Compiler::Patched(_) => {
                 *self = Self::default();
                 None
             }

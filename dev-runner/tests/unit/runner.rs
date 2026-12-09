@@ -20,6 +20,43 @@ fn terminal_output_renders_compiler_json_instead_of_raw_objects() {
 }
 
 #[test]
+fn patched_events_report_dx_timing_and_end_to_end_latency() {
+    let message = "Hot-patching: src/main.rs took 623ms";
+    assert_eq!(
+        patched_message(message, Some(Duration::from_millis(4520))),
+        "Hot-patching: src/main.rs took 623ms (4.5s end to end)"
+    );
+    assert_eq!(patched_message(message, None), message);
+}
+
+#[test]
+fn output_events_keep_warnings_separate_from_errors() {
+    let error = output_event(
+        r#"{"$message_type":"diagnostic","level":"error","message":"cannot find value `x`"}"#,
+    )
+    .expect("error event");
+    assert_eq!(error["cranposeDev"], "error");
+    assert_eq!(error["message"], "cannot find value `x`");
+    let warning = output_event(
+        r#"{"$message_type":"diagnostic","level":"warning","message":"unused import: `values`"}"#,
+    )
+    .expect("warning event");
+    assert_eq!(warning["cranposeDev"], "warning");
+    assert_eq!(warning["message"], "unused import: `values`");
+    assert_eq!(
+        output_event(
+            r#"{"reason":"compiler-message","message":{"level":"warning","message":"never used"}}"#
+        )
+        .expect("cargo warning")["cranposeDev"],
+        "warning"
+    );
+    // dx's own progress and warning lines are not compiler diagnostics.
+    assert!(output_event(r#"{"level":"WARN","message":"No clients to hotreload"}"#).is_none());
+    assert!(output_event(r#"{"level":"INFO","message":"Hot-patching: src/main.rs"}"#).is_none());
+    assert!(output_event("   Compiling app v0.1.0").is_none());
+}
+
+#[test]
 fn reporter_delivers_source_maps_through_the_caller_callback() {
     use std::sync::{Arc, Mutex};
 
@@ -230,7 +267,7 @@ fn only_failed_patch_mechanics_request_a_rebuild() {
     patches.started(Path::new("src/main.rs"));
     assert_eq!(patches.report(failed(true)), None);
     patches.started(Path::new("src/main.rs"));
-    assert_eq!(patches.report(Compiler::Patched), None);
+    assert_eq!(patches.report(Compiler::Patched("patched".into())), None);
     assert_eq!(patches.report(failed(false)), None);
     patches.started(Path::new("src/main.rs"));
     assert_eq!(
@@ -275,7 +312,7 @@ fn a_patch_dropped_before_the_preview_connects_is_sent_again() {
         "only Rust sources gain an item"
     );
     patches.resent();
-    assert_eq!(patches.report(Compiler::Patched), None);
+    assert_eq!(patches.report(Compiler::Patched("patched".into())), None);
     assert_eq!(patches.unsent().count(), 0);
 
     // A preview that never connects asks for a restart instead of retrying forever.
@@ -298,7 +335,9 @@ fn recognizes_hot_patch_outcomes_in_compiler_output() {
     for (line, report) in [
         (
             r#"{"level":"INFO","message":"Hot-patching: \u001b[32msrc/main.rs\u001b[0m took \u001b[33m623ms\u001b[0m","timestamp":"  5.07s"}"#,
-            Some(Compiler::Patched),
+            Some(Compiler::Patched(
+                "Hot-patching: src/main.rs took 623ms".into(),
+            )),
         ),
         (
             r#"{"$message_type":"diagnostic","children":[],"code":null,"level":"error","message":"cannot add `&str` to `i32`","spans":[]}"#,

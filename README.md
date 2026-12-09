@@ -240,8 +240,10 @@ untouched: all instrumentation happens in a private copy.
 
 With `--json`, events use the same `{"cranposeDev": ...}` shape as Cranpose
 Studio: `preparing`, `toolchain`, `workspace`, `sourceMap`, `compiler`,
-`patching`, `valuesApplied`, `restartRequired`, `rebuildRequired`, `error`,
-`startupPhase`, `workspaceLease`, `dependencyCache` and `compilerAlias`.
+`patching`, `patched`, `valuesApplied`, `restartRequired`, `rebuildRequired`,
+`error`, `startupPhase`, `workspaceLease`, `dependencyCache` and
+`compilerAlias`. `patched` carries dx's own timing for the patch and the
+end-to-end latency from the first source write.
 Without it, progress goes to stderr. Desktop targets supported by `dx` are in
 scope. Mobile and web hot reload are not.
 
