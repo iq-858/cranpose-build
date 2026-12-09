@@ -7,15 +7,34 @@ fn terminal_output_renders_compiler_json_instead_of_raw_objects() {
     for (line, text) in [
         (
             r#"{"$message_type":"diagnostic","level":"error","message":"cannot find function broken"}"#,
-            "cannot find function broken",
+            Some("cannot find function broken"),
         ),
         (
             "{\"level\":\"INFO\",\"message\":\"Hot-patching: \\u001b[32msrc/main.rs\\u001b[0m took \\u001b[33m623ms\\u001b[0m\"}",
-            "Hot-patching: src/main.rs took 623ms",
+            Some("Hot-patching: src/main.rs took 623ms"),
         ),
-        ("   Compiling app v0.1.0", "   Compiling app v0.1.0"),
+        ("   Compiling app v0.1.0", Some("   Compiling app v0.1.0")),
+        (
+            "Blocking waiting for file lock on build directory",
+            Some("Blocking waiting for file lock on build directory"),
+        ),
+        (
+            r#"{"reason":"compiler-artifact","package_id":"registry+https://github.com/rust-lang/crates.io-index#bytemuck@1.25.2","filenames":["C:\\target\\libbytemuck.rlib"],"fresh":false}"#,
+            None,
+        ),
+        (
+            "     Running `C:\\Users\\mhmad\\.rustup\\toolchains\\stable-x86_64-pc-windows-msvc\\bin\\rustc.exe --crate-name bytemuck --edition=2018 C:\\Users\\mhmad\\.cargo\\registry\\src\\index.crates.io-1949cf8c6b5b557f\\bytemuck-1.25.2\\src\\lib.rs`",
+            None,
+        ),
+        ("       Fresh bytemuck v1.25.2", None),
+        ("       Dirty app v0.1.0: the file changed", None),
+        // A build script's own JSON is not Cargo's and stays visible.
+        (
+            r#"{"my-script":"report","ok":true}"#,
+            Some(r#"{"my-script":"report","ok":true}"#),
+        ),
     ] {
-        assert_eq!(terminal_output(line), text, "{line}");
+        assert_eq!(terminal_output(line).as_deref(), text, "{line}");
     }
 }
 

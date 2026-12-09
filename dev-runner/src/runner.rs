@@ -149,7 +149,11 @@ impl Reporter {
                     let kind = value["cranposeDev"].as_str().unwrap_or_default();
                     eprintln!("{kind}");
                 }
-                Event::Output(line) => eprintln!("{}", terminal_output(&line)),
+                Event::Output(line) => {
+                    if let Some(text) = terminal_output(&line) {
+                        eprintln!("{text}");
+                    }
+                }
             }
         }
     }
@@ -181,18 +185,34 @@ fn output_event(line: &str) -> Option<serde_json::Value> {
     Some(serde_json::json!({"cranposeDev": kind, "message": plain(message)}))
 }
 
-/// Renders a compiler JSON line as text instead of printing the raw object.
-fn terminal_output(line: &str) -> String {
-    let Ok(value) = serde_json::from_str::<serde_json::Value>(line) else {
-        return plain(line);
-    };
-    let message = value["message"]
-        .as_str()
-        .or_else(|| value["message"]["message"].as_str());
-    match message {
-        Some(message) => plain(message),
-        None => plain(line),
+/// Renders a compiler line for the terminal: diagnostics and dx progress as
+/// their message, Cargo's own progress lines as-is, and verbose build noise
+/// (the full rustc invocation, per-crate cache lines, raw artifact JSON) dropped.
+fn terminal_output(line: &str) -> Option<String> {
+    let trimmed = line.trim_start();
+    if trimmed.starts_with('{')
+        && let Ok(value) = serde_json::from_str::<serde_json::Value>(trimmed)
+    {
+        if let Some(message) = value["message"]
+            .as_str()
+            .or_else(|| value["message"]["message"].as_str())
+        {
+            return Some(plain(message));
+        }
+        if value["reason"].is_string() || value["$message_type"].is_string() {
+            // Cargo's own JSON (artifacts, build-finished) has no message to show.
+            return None;
+        }
+        // Not Cargo's JSON: a build script may print objects of its own.
+        return Some(plain(line));
     }
+    if trimmed.starts_with("Running `")
+        || trimmed.starts_with("Fresh ")
+        || trimmed.starts_with("Dirty ")
+    {
+        return None;
+    }
+    Some(plain(line))
 }
 
 fn preview_target(
@@ -516,13 +536,15 @@ pub fn run_with_cancel(
     let mut patch_started: Option<Instant> = None;
     let mut resend: Option<Instant> = None;
     let mut outcome = SessionOutcome::Stopped;
+    // A failed compiler run still ends cleanly: keep the workspace reusable.
+    let mut failure: Option<String> = None;
     loop {
         if cancel.is_cancelled() {
             break;
         }
         if let Some(status) = child.try_wait()? {
             if !status.success() {
-                bail!("development compiler exited with {status}");
+                failure = Some(format!("development compiler exited with {status}"));
             }
             break;
         }
@@ -697,7 +719,10 @@ pub fn run_with_cancel(
             Err(error) => eprintln!("Development workspace exit could not be confirmed: {error}"),
         }
     }
-    Ok(outcome)
+    match failure {
+        Some(failure) => Err(anyhow::anyhow!(failure)),
+        None => Ok(outcome),
+    }
 }
 
 /// Reject build/IDE noise before it can allocate queue entries or reset debounce.
