@@ -243,7 +243,10 @@ Studio: `preparing`, `toolchain`, `workspace`, `sourceMap`, `compiler`,
 `patching`, `patched`, `valuesApplied`, `restartRequired`, `rebuildRequired`,
 `error`, `startupPhase`, `workspaceLease`, `dependencyCache` and
 `compilerAlias`. `patched` carries dx's own timing for the patch and the
-end-to-end latency from the first source write.
+end-to-end latency from the first source write. Setting
+`CRANPOSE_PROFILE_STARTUP` adds `startupPhase` (milliseconds per startup
+phase) and fills in the `workspaceLease`, `dependencyCache` and
+`compilerAlias` details for profiling.
 Without it, progress goes to stderr. Desktop targets supported by `dx` are in
 scope. Mobile and web hot reload are not.
 
