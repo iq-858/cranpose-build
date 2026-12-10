@@ -248,6 +248,12 @@ pub fn run_with_cancel(
     // The stock Dioxus 0.7.10 release misses rustc arguments passed through
     // Cargo response files on Windows. Install the patched compiler once per
     // machine, then keep a safe fallback if it cannot be prepared.
+    // CRANPOSE_DX_AUTO_INSTALL=0 keeps the watch-and-restart fallback.
+    #[cfg(windows)]
+    let auto_install = !matches!(
+        std::env::var("CRANPOSE_DX_AUTO_INSTALL").as_deref(),
+        Ok("0" | "false")
+    );
     #[cfg(windows)]
     if options.hot_reload && !toolchain::hot_patch_ready(&options.cache.join("tools")) {
         let tools = options.cache.join("tools");
@@ -258,10 +264,12 @@ pub fn run_with_cancel(
             target: None,
             force: false,
         };
-        let installed = toolchain::install_patched(&build, cancel, &mut |message| {
-            reporter.status("preparingCompiler", message);
-        });
-        if installed.is_err() && !cancel.is_cancelled() {
+        let prepared = auto_install
+            && toolchain::install_patched(&build, cancel, &mut |message| {
+                reporter.status("preparingCompiler", message);
+            })
+            .is_ok();
+        if !prepared && !cancel.is_cancelled() {
             reporter.status(
                 "hotReloadFallback",
                 "No Windows compiler that captures @argfile arguments is installed; run `cargo run -p cranpose-build-xtask -- dx` or set CRANPOSE_DX; using Cargo watch-and-restart",

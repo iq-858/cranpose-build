@@ -265,9 +265,10 @@ one-time setup ahead of time (and accepts `--install-dir`, `--work-dir`,
 
 The runner prefers that executable. If the setup fails, Windows uses Cargo
 watch-and-restart: the application window closes while it rebuilds and opens
-again. `CRANPOSE_DX` can select another Dioxus 0.7.10 executable. The fallback
-still detects edits and rebuilds the app. Mobile and web hot reload remain out
-of scope. The patch and its upstream references are described in
+again. Setting `CRANPOSE_DX_AUTO_INSTALL=0` skips the setup and keeps that
+fallback. `CRANPOSE_DX` can select another Dioxus 0.7.10 executable. The
+fallback still detects edits and rebuilds the app. Mobile and web hot reload
+remain out of scope. The patch and its upstream references are described in
 [`docs/dx-0.7.10-argfile.md`](docs/dx-0.7.10-argfile.md).
 
 ## Development

@@ -272,6 +272,7 @@ fn spawn_without_dx(app: &App, json: bool, flags: &[&str]) -> Result<Running> {
         .arg("--cache-dir")
         .arg(&app.cache)
         .env_remove("CRANPOSE_DX")
+        .env("CRANPOSE_DX_AUTO_INSTALL", "0")
         .env("FAKE_DX_ARGS", &app.arguments)
         .env("FAKE_DX_PID", &app.pid)
         .env("FAKE_DX_CAPTURE", &app.captured_source)
