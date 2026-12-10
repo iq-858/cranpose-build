@@ -246,15 +246,31 @@ pub fn run_with_cancel(
     reporter: &Reporter,
 ) -> Result<SessionOutcome> {
     // The stock Dioxus 0.7.10 release misses rustc arguments passed through
-    // Cargo response files on Windows. Keep a safe fallback unless a patched
-    // compiler or an explicit CRANPOSE_DX override is available.
+    // Cargo response files on Windows. Install the patched compiler once per
+    // machine, then keep a safe fallback if it cannot be prepared.
     #[cfg(windows)]
     if options.hot_reload && !toolchain::hot_patch_ready(&options.cache.join("tools")) {
-        reporter.status(
-            "hotReloadFallback",
-            "No Windows compiler that captures @argfile arguments is installed; run `cargo run -p cranpose-build-xtask -- dx` or set CRANPOSE_DX; using Cargo watch-and-restart",
-        );
-        options.hot_reload = false;
+        let tools = options.cache.join("tools");
+        let work = options.cache.join("dx-build");
+        let build = toolchain::PatchedCompiler {
+            tools: &tools,
+            work: &work,
+            target: None,
+            force: false,
+        };
+        let installed = toolchain::install_patched(&build, cancel, &mut |message| {
+            reporter.status("preparingCompiler", message);
+        });
+        if installed.is_err() && !cancel.is_cancelled() {
+            reporter.status(
+                "hotReloadFallback",
+                "No Windows compiler that captures @argfile arguments is installed; run `cargo run -p cranpose-build-xtask -- dx` or set CRANPOSE_DX; using Cargo watch-and-restart",
+            );
+            options.hot_reload = false;
+        }
+        if cancel.is_cancelled() {
+            return Ok(SessionOutcome::Stopped);
+        }
     }
     if !matches!(options.kind.as_str(), "bin" | "example") {
         bail!("preview target must be a binary or example");

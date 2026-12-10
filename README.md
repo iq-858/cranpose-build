@@ -256,14 +256,14 @@ desktop live patching. `CRANPOSE_DX` can select another Dioxus 0.7.10
 executable.
 
 The official Windows CLI 0.7.10 does not capture Rust arguments that Cargo
-passes through `@argfile`. Windows therefore needs a patched 0.7.10 build,
-which you can install once into the development cache with
+passes through `@argfile`. Windows therefore needs a patched 0.7.10 build. The
+runner builds and installs it automatically on first use: it downloads the
+pinned dx source from crates.io, applies the patch and compiles it into the
+development cache. `cargo run -p cranpose-build-xtask -- dx` performs the same
+one-time setup ahead of time (and accepts `--install-dir`, `--work-dir`,
+`--target-dir` and `--force`).
 
-```console
-cargo run -p cranpose-build-xtask -- dx
-```
-
-The runner prefers that executable. Without it, Windows uses Cargo
+The runner prefers that executable. If the setup fails, Windows uses Cargo
 watch-and-restart: the application window closes while it rebuilds and opens
 again. `CRANPOSE_DX` can select another Dioxus 0.7.10 executable. The fallback
 still detects edits and rebuilds the app. Mobile and web hot reload remain out

@@ -347,6 +347,7 @@ dependencies = [
  "anyhow",
  "cranpose-build",
  "cranpose-dev-runner",
+ "cranpose-plugin-process",
 ]
 
 [[package]]
