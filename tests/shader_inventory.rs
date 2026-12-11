@@ -1,5 +1,7 @@
 use anyhow::{Context, Result};
-use cranpose_build::{Cancellation, Host, Platform, Request, engine, shader_inventory, tools};
+use cranpose_build::{Cancellation, Platform, shader_inventory, tools};
+#[cfg(target_os = "macos")]
+use cranpose_build::{Host, Request, engine};
 use std::{fs, process::Command};
 
 fn encode_record(source: &str) -> Result<Vec<u8>> {
