@@ -154,6 +154,9 @@ pub fn build(
         .arg(format!("manifest-path={manifest}"))
         .arg("-f")
         .arg(format!("package={}", project.package.name));
+    if request.strict_shaders {
+        dispatch.arg("-f").arg("strict-shaders=true");
+    }
     process::capture(dispatch, cancel).with_context(|| {
         format!("GitHub did not start {WORKFLOW}. Commit it to the default branch and push it.")
     })?;
