@@ -123,7 +123,10 @@ fn merged_records_path(project: &Project, request: &Request) -> PathBuf {
     ))
 }
 
-fn resolve_pipeline_records(project: &Project, request: &Request) -> Result<Vec<PathBuf>> {
+pub(crate) fn resolve_pipeline_records(
+    project: &Project,
+    request: &Request,
+) -> Result<Vec<PathBuf>> {
     request
         .pipeline_records
         .iter()
@@ -143,7 +146,7 @@ fn resolve_pipeline_records(project: &Project, request: &Request) -> Result<Vec<
         .collect()
 }
 
-fn read_merged_pipeline_records(paths: &[PathBuf]) -> Result<Vec<u8>> {
+pub(crate) fn read_merged_pipeline_records(paths: &[PathBuf]) -> Result<Vec<u8>> {
     let mut merged = Vec::new();
     for path in paths {
         let bytes =

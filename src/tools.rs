@@ -110,6 +110,31 @@ pub fn find_spirv_opt() -> Option<PathBuf> {
         .find(|candidate| candidate.is_file())
 }
 
+/// Returns the Xcode SDK identifier for Apple platforms, or `None` elsewhere.
+pub fn apple_sdk_name(platform: Platform) -> Option<&'static str> {
+    match platform {
+        Platform::Mac | Platform::MacIntel => Some("macosx"),
+        Platform::Ios => Some("iphoneos"),
+        Platform::IosSim | Platform::IosSimIntel => Some("iphonesimulator"),
+        _ => None,
+    }
+}
+
+/// Resolves an Apple Metal toolchain binary (such as `metal` or `metallib`) via `xcrun`.
+pub fn find_apple_metal_tool(platform: Platform, name: &str) -> Option<PathBuf> {
+    let sdk = apple_sdk_name(platform)?;
+    let xcrun = find("xcrun")?;
+    let output = Command::new(xcrun)
+        .args(["--sdk", sdk, "--find", name])
+        .output()
+        .ok()?;
+    if !output.status.success() {
+        return None;
+    }
+    let resolved = PathBuf::from(String::from_utf8(output.stdout).ok()?.trim());
+    resolved.is_file().then_some(resolved)
+}
+
 pub fn android_sdk() -> Option<PathBuf> {
     for key in ["ANDROID_HOME", "ANDROID_SDK_ROOT"] {
         if let Some(path) = std::env::var_os(key) {
@@ -189,6 +214,20 @@ pub fn doctor(platform: Platform, cancel: &Cancellation) -> Doctor {
                 .map(|p| p.display().to_string())
                 .unwrap_or_else(|| installation_hint(name).into()),
         });
+    }
+    if host.os == "macos" && apple_sdk_name(platform).is_some() {
+        for name in ["metal", "metallib"] {
+            let path = find_apple_metal_tool(platform, name);
+            checks.push(Check {
+                name: name.into(),
+                ready: path.is_some(),
+                detail: path
+                    .map(|p| p.display().to_string())
+                    .unwrap_or_else(|| {
+                        "Install Xcode and download the Metal toolchain with `xcodebuild -downloadComponent MetalToolchain`".into()
+                    }),
+            });
+        }
     }
     if platform.os() == "macos" && host.os != "macos" {
         let sdk = std::env::var_os("SDKROOT").map(PathBuf::from);

@@ -75,6 +75,12 @@ pub fn build(
         message: "Inspecting project".into(),
     });
     let project = Project::load(request, cancel)?;
+    let record_paths = engine::resolve_pipeline_records(&project, request)?;
+    let merged_records = if record_paths.is_empty() {
+        None
+    } else {
+        Some(engine::read_merged_pipeline_records(&record_paths)?)
+    };
     let git = tools::tool("git")?;
     let gh = tools::tool("gh")?;
     let directory = project
@@ -112,7 +118,10 @@ pub fn build(
     emit(Event::Stage {
         message: "Recording the working tree".into(),
     });
-    let commit = snapshot(&git, &directory, cancel, &mut emit)?;
+    let extra_blob = merged_records
+        .as_deref()
+        .map(|bytes| (SNAPSHOT_PIPELINE_RECORDS, bytes));
+    let commit = snapshot(&git, &directory, extra_blob, cancel, &mut emit)?;
     let millis = SystemTime::now().duration_since(UNIX_EPOCH)?.as_millis();
     let mut remote = Remote {
         git: &git,
@@ -156,6 +165,11 @@ pub fn build(
         .arg(format!("package={}", project.package.name));
     if request.strict_shaders {
         dispatch.arg("-f").arg("strict-shaders=true");
+    }
+    if merged_records.is_some() {
+        dispatch
+            .arg("-f")
+            .arg(format!("pipeline-records={SNAPSHOT_PIPELINE_RECORDS}"));
     }
     process::capture(dispatch, cancel).with_context(|| {
         format!("GitHub did not start {WORKFLOW}. Commit it to the default branch and push it.")
@@ -254,11 +268,14 @@ fn import(directory: &Path, request: &Request) -> Result<Artifact> {
     Ok(artifact)
 }
 
+const SNAPSHOT_PIPELINE_RECORDS: &str = ".cranpose-build-pipeline-records.bin";
+
 /// Commit the working tree, including untracked files that Git does not ignore, without
 /// touching the user's index, branches or files.
 fn snapshot(
     git: &Path,
     directory: &Path,
+    extra_blob: Option<(&str, &[u8])>,
     cancel: &Cancellation,
     emit: &mut impl FnMut(Event),
 ) -> Result<String> {
@@ -299,6 +316,18 @@ fn snapshot(
     let mut add = git_in(git, directory, &["add", "-A", ":/"]);
     add.env("GIT_INDEX_FILE", &index);
     process::capture(add, cancel)?;
+    if let Some((repo_path, bytes)) = extra_blob {
+        let blob_file = scratch.path().join("snapshot-extra.bin");
+        fs::write(&blob_file, bytes)?;
+        let mut hash = git_in(git, directory, &["hash-object", "-w", "--"]);
+        hash.arg(&blob_file);
+        let oid = process::capture(hash, cancel)?;
+        let mut update = git_in(git, directory, &["update-index", "--add", "--cacheinfo"]);
+        update
+            .arg(format!("100644,{},{repo_path}", oid.trim()))
+            .env("GIT_INDEX_FILE", &index);
+        process::capture(update, cancel)?;
+    }
     let mut tree = git_in(git, directory, &["write-tree"]);
     tree.env("GIT_INDEX_FILE", &index);
     let tree = process::capture(tree, cancel)?;
