@@ -96,12 +96,61 @@ fn strict_shaders_and_merged_pipeline_records_handle_spaces() -> Result<()> {
 }
 
 #[test]
-fn workflows_expose_strict_shaders_input() -> Result<()> {
+fn workflows_expose_strict_shaders_and_pipeline_records_inputs() -> Result<()> {
     let reusable = fs::read_to_string(
         Path::new(env!("CARGO_MANIFEST_DIR")).join(".github/workflows/apple.yml"),
     )?;
     assert!(reusable.contains("strict-shaders:"));
     assert!(reusable.contains("--strict-shaders"));
+    assert!(reusable.contains("pipeline-records:"));
+    assert!(reusable.contains("--pipeline-records"));
     assert!(github::workflow_text().contains("strict-shaders:"));
+    assert!(github::workflow_text().contains("pipeline-records:"));
     Ok(())
+}
+
+#[test]
+fn github_build_rejects_missing_pipeline_records_before_push() -> Result<()> {
+    let root = fixture_with_env_dump(Path::new("unused.bin"))?;
+    let git = |args: &[&str]| -> Result<()> {
+        let status = Command::new(tools::tool("git")?)
+            .args(args)
+            .current_dir(root.path())
+            .status()?;
+        assert!(status.success(), "git {args:?} failed");
+        Ok(())
+    };
+    git(&["init", "-q"])?;
+    git(&[
+        "remote",
+        "add",
+        "origin",
+        "https://github.com/owner/repo.git",
+    ])?;
+    let wf = root.path().join(".github/workflows");
+    fs::create_dir_all(&wf)?;
+    fs::write(wf.join("cranpose-build.yml"), github::workflow_text())?;
+    let mut request = Request::new(
+        root.path().join("Cargo.toml"),
+        cranpose_build::Platform::Ios,
+    );
+    request.pipeline_records.push("absent/records.bin".into());
+    let err = github::build(&request, &Cancellation::default(), |_| {})
+        .err()
+        .context("github::build must fail when pipeline records are missing")?;
+    let msg = format!("{err:#}");
+    assert!(msg.contains("records.bin"), "unexpected error: {msg}");
+    Ok(())
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn macos_doctor_reports_metal_and_metallib() {
+    let report = tools::doctor(cranpose_build::Platform::Mac, &Cancellation::default());
+    for name in ["metal", "metallib"] {
+        assert!(
+            report.checks.iter().any(|check| check.name == name),
+            "missing doctor check for {name}"
+        );
+    }
 }
