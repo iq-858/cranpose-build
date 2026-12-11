@@ -85,6 +85,12 @@ struct BuildArgs {
     output_dir: Option<PathBuf>,
     #[arg(long)]
     device: Option<String>,
+    /// Fail the build when shader recording or strict shader precompilation fails.
+    #[arg(long)]
+    strict_shaders: bool,
+    /// Merge recorded pipeline binary files into CRANPOSE_FIRST_SCREEN_PIPELINES (repeatable).
+    #[arg(long = "pipeline-records", value_name = "PATH")]
+    pipeline_records: Vec<PathBuf>,
 }
 impl From<BuildArgs> for Request {
     fn from(a: BuildArgs) -> Self {
@@ -98,6 +104,8 @@ impl From<BuildArgs> for Request {
             target_dir: a.target_dir,
             output_dir: a.output_dir,
             device: a.device,
+            strict_shaders: a.strict_shaders,
+            pipeline_records: a.pipeline_records,
         }
     }
 }

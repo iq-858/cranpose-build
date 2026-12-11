@@ -22,6 +22,10 @@ on:
         description: Cargo package; empty selects the manifest's package
         type: string
         default: ''
+      strict-shaders:
+        description: Fail when shader precompilation or recording cannot finish cleanly
+        type: boolean
+        default: false
       runner:
         description: macOS runner label
         type: string
@@ -46,6 +50,7 @@ jobs:
       PROFILE: ${{ inputs.profile }}
       MANIFEST: ${{ inputs.manifest-path }}
       PACKAGE: ${{ inputs.package }}
+      STRICT_SHADERS: ${{ inputs.strict-shaders }}
       CB_VERSION: ${{ inputs.cranpose-build-version }}
       CB_REV: ${{ inputs.cranpose-build-rev }}
     steps:
@@ -91,6 +96,7 @@ jobs:
           args=(build --platform "$PLATFORM" --manifest-path "$MANIFEST" --output-dir "$RUNNER_TEMP/out")
           if [ "$PROFILE" = release ]; then args+=(--release); fi
           if [ -n "$PACKAGE" ]; then args+=(--package "$PACKAGE"); fi
+          if [ "$STRICT_SHADERS" = true ]; then args+=(--strict-shaders); fi
           cranpose-build "${args[@]}"
       - name: Collect the package
         run: |

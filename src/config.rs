@@ -129,6 +129,10 @@ pub struct Request {
     pub target_dir: Option<PathBuf>,
     pub output_dir: Option<PathBuf>,
     pub device: Option<String>,
+    #[serde(default)]
+    pub strict_shaders: bool,
+    #[serde(default)]
+    pub pipeline_records: Vec<PathBuf>,
 }
 impl Request {
     pub fn new(manifest: impl Into<PathBuf>, platform: Platform) -> Self {
@@ -142,6 +146,8 @@ impl Request {
             target_dir: None,
             output_dir: None,
             device: None,
+            strict_shaders: false,
+            pipeline_records: Vec::new(),
         }
     }
     pub fn profile(&self) -> &'static str {

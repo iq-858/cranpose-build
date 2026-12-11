@@ -26,6 +26,10 @@ on:
         description: Cargo package; empty selects the manifest's package
         type: string
         default: ''
+      strict-shaders:
+        description: Fail when shader precompilation or recording cannot finish cleanly
+        type: boolean
+        default: false
 permissions:
   contents: read
 jobs:
@@ -36,3 +40,4 @@ jobs:
       profile: ${{ inputs.profile }}
       manifest-path: ${{ inputs.manifest-path }}
       package: ${{ inputs.package }}
+      strict-shaders: ${{ inputs.strict-shaders }}
