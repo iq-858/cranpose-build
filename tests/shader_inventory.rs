@@ -25,21 +25,17 @@ fn extracts_inventory_records_from_compiled_native_binary() -> Result<()> {
     let root = tempfile::Builder::new()
         .prefix("cranpose inv spaces ")
         .tempdir()?;
+    let section_attr = "\
+#[cfg_attr(any(target_os = \"macos\", target_os = \"ios\"), unsafe(link_section = \"__DATA,cranpose_wgsl\"))]\n\
+#[cfg_attr(any(windows, target_os = \"uefi\"), unsafe(link_section = \".cpwgsl\"))]\n\
+#[cfg_attr(not(any(target_os = \"macos\", target_os = \"ios\", windows, target_os = \"uefi\")), unsafe(link_section = \".cranpose_wgsl\"))]\n\
+#[used]\n";
     fs::write(
         root.path().join("main.rs"),
         format!(
-            "#[cfg_attr(any(target_os = \"macos\", target_os = \"ios\"), unsafe(link_section = \"__DATA,cranpose_wgsl\"))]\n\
-             #[cfg_attr(not(any(target_os = \"macos\", target_os = \"ios\")), unsafe(link_section = \".cranpose_wgsl\"))]\n\
-             #[used]\n\
-             static REC_A: [u8; {}] = {:?};\n\
-             #[cfg_attr(any(target_os = \"macos\", target_os = \"ios\"), unsafe(link_section = \"__DATA,cranpose_wgsl\"))]\n\
-             #[cfg_attr(not(any(target_os = \"macos\", target_os = \"ios\")), unsafe(link_section = \".cranpose_wgsl\"))]\n\
-             #[used]\n\
-             static REC_B: [u8; {}] = {:?};\n\
-             #[cfg_attr(any(target_os = \"macos\", target_os = \"ios\"), unsafe(link_section = \"__DATA,cranpose_wgsl\"))]\n\
-             #[cfg_attr(not(any(target_os = \"macos\", target_os = \"ios\")), unsafe(link_section = \".cranpose_wgsl\"))]\n\
-             #[used]\n\
-             static REC_DUP: [u8; {}] = {:?};\n\
+            "{section_attr}static REC_A: [u8; {}] = {:?};\n\
+             {section_attr}static REC_B: [u8; {}] = {:?};\n\
+             {section_attr}static REC_DUP: [u8; {}] = {:?};\n\
              fn main() {{}}\n",
             rec_a.len(),
             rec_a,

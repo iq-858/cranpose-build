@@ -10,7 +10,8 @@ use std::{fs, path::Path};
 pub const MAGIC: &[u8; 8] = b"CPWGSL01";
 
 const HEADER_BYTES: usize = 8 + 8 + 4;
-const SECTION_NAMES: &[&str] = &["cranpose_wgsl", ".cranpose_wgsl"];
+// PE/COFF executable images truncate section names past 8 bytes, so Windows and UEFI use `.cpwgsl`.
+const SECTION_NAMES: &[&str] = &["cranpose_wgsl", ".cranpose_wgsl", ".cpwgsl"];
 
 /// One deduplicated WGSL module extracted from a compiled artifact.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
