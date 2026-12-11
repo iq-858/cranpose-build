@@ -43,17 +43,9 @@ pub fn run(request: &DevRequest, cancel: &Cancellation) -> Result<()> {
         .manifest_path
         .canonicalize()
         .context("find Cargo.toml")?;
-    let metadata_request = Request {
-        manifest: manifest.clone(),
-        package: request.package.clone(),
-        binary: request.bin.clone(),
-        platform: Host::default().native(),
-        release: false,
-        offline: false,
-        target_dir: None,
-        output_dir: None,
-        device: None,
-    };
+    let mut metadata_request = Request::new(manifest, Host::default().native());
+    metadata_request.package = request.package.clone();
+    metadata_request.binary = request.bin.clone();
     let project = project::Project::load(&metadata_request, cancel)?;
     if let Some(example) = &request.example {
         ensure!(

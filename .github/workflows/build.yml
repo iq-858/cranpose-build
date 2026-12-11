@@ -28,24 +28,9 @@ jobs:
           targets: ${{ matrix.os == 'macos-latest' && 'aarch64-apple-ios' || '' }}
       - uses: Swatinem/rust-cache@v2
       - run: cargo fmt --all --check
+      - run: cargo check --locked --no-default-features
       - run: cargo clippy --locked --workspace --all-targets -- -D warnings
       - run: cargo test --locked --workspace
-  hot-reload:
-    name: Hot reload (${{ matrix.os }})
-    timeout-minutes: 30
-    strategy:
-      fail-fast: false
-      matrix:
-        # Windows needs the patched dx described in docs/dx-0.7.10-argfile.md.
-        os: [ubuntu-latest, macos-latest]
-    runs-on: ${{ matrix.os }}
-    steps:
-      - uses: actions/checkout@v7
-      - uses: dtolnay/rust-toolchain@stable
-      - if: matrix.os == 'ubuntu-latest'
-        run: sudo apt-get update && sudo apt-get install -y mesa-vulkan-drivers libxkbcommon-dev libwayland-dev
-      - uses: Swatinem/rust-cache@v2
-      - run: cargo test --locked -p cranpose-build --test dev
   native:
     name: Binary (${{ matrix.target }})
     strategy:
@@ -86,7 +71,7 @@ jobs:
       - run: target/debug/cranpose-build --json build --platform linux --package cranpose-build
   release:
     if: startsWith(github.ref, 'refs/tags/v')
-    needs: [test, hot-reload, native, cross]
+    needs: [test, native, cross]
     runs-on: ubuntu-latest
     permissions:
       contents: write

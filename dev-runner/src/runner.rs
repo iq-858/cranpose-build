@@ -105,7 +105,7 @@ impl Reporter {
             callback: None,
         }
     }
-    /// Sends every event to `callback`; `json` keeps raw compiler lines.
+    /// Sends every event to `callback`; `json` also emits synthetic `patched` status events.
     pub fn callback(json: bool, callback: impl Fn(Event) + Send + Sync + 'static) -> Self {
         Self {
             json,
@@ -136,11 +136,7 @@ impl Reporter {
                     serde_json::json!({"cranposeDev": kind, "message": message})
                 ),
                 Event::Studio(value) => println!("{value}"),
-                Event::Output(line) => {
-                    if let Some(event) = output_event(&line) {
-                        println!("{event}");
-                    }
-                }
+                Event::Output(line) => println!("{line}"),
             }
         } else {
             match event {
@@ -159,45 +155,21 @@ impl Reporter {
     }
 }
 
-/// Maps a compiler JSON line to the JSON event shown to Studio clients.
-/// Warnings stay warnings; only errors are reported as errors.
-fn output_event(line: &str) -> Option<serde_json::Value> {
-    let value = serde_json::from_str::<serde_json::Value>(line).ok()?;
-    let level = value["level"]
-        .as_str()
-        .or_else(|| value["message"]["level"].as_str())
-        .unwrap_or_default();
-    let diagnostic =
-        value["$message_type"] == "diagnostic" || value["reason"] == "compiler-message";
-    let error = level.eq_ignore_ascii_case("error");
-    if !diagnostic && !error {
-        return None;
-    }
-    let message = value["message"]
-        .as_str()
-        .or_else(|| value["message"]["message"].as_str())
-        .unwrap_or(if error {
-            "compiler error"
-        } else {
-            "compiler warning"
-        });
-    let kind = if error { "error" } else { "warning" };
-    Some(serde_json::json!({"cranposeDev": kind, "message": plain(message)}))
-}
-
-/// Renders a compiler line for the terminal: diagnostics and dx progress as
-/// their message, Cargo's own progress lines as-is, and verbose build noise
+/// Renders a compiler line for the terminal: rendered diagnostics and dx
+/// progress as text, Cargo's own progress lines as-is, and verbose build noise
 /// (the full rustc invocation, per-crate cache lines, raw artifact JSON) dropped.
 fn terminal_output(line: &str) -> Option<String> {
     let trimmed = line.trim_start();
     if trimmed.starts_with('{')
         && let Ok(value) = serde_json::from_str::<serde_json::Value>(trimmed)
     {
-        if let Some(message) = value["message"]
+        if let Some(message) = value["rendered"]
             .as_str()
+            .or_else(|| value["message"]["rendered"].as_str())
+            .or_else(|| value["message"].as_str())
             .or_else(|| value["message"]["message"].as_str())
         {
-            return Some(plain(message));
+            return Some(plain(message.trim_end_matches(['\r', '\n'])));
         }
         if value["reason"].is_string() || value["$message_type"].is_string() {
             // Cargo's own JSON (artifacts, build-finished) has no message to show.
@@ -235,7 +207,12 @@ pub fn run(options: RunOptions) -> Result<()> {
     let cancel = Cancellation::default();
     let signal = cancel.clone();
     ctrlc::set_handler(move || signal.cancel())?;
-    run_with_cancel(options, &cancel, &Reporter::json())?;
+    let reporter = if options.json {
+        Reporter::json()
+    } else {
+        Reporter::terminal()
+    };
+    run_with_cancel(options, &cancel, &reporter)?;
     Ok(())
 }
 
@@ -245,41 +222,6 @@ pub fn run_with_cancel(
     cancel: &Cancellation,
     reporter: &Reporter,
 ) -> Result<SessionOutcome> {
-    // The stock Dioxus 0.7.10 release misses rustc arguments passed through
-    // Cargo response files on Windows. Install the patched compiler once per
-    // machine, then keep a safe fallback if it cannot be prepared.
-    // CRANPOSE_DX_AUTO_INSTALL=0 keeps the watch-and-restart fallback.
-    #[cfg(windows)]
-    let auto_install = !matches!(
-        std::env::var("CRANPOSE_DX_AUTO_INSTALL").as_deref(),
-        Ok("0" | "false")
-    );
-    #[cfg(windows)]
-    if options.hot_reload && !toolchain::hot_patch_ready(&options.cache.join("tools")) {
-        let tools = options.cache.join("tools");
-        let work = options.cache.join("dx-build");
-        let build = toolchain::PatchedCompiler {
-            tools: &tools,
-            work: &work,
-            target: None,
-            force: false,
-        };
-        let prepared = auto_install
-            && toolchain::install_patched(&build, cancel, &mut |message| {
-                reporter.status("preparingCompiler", message);
-            })
-            .is_ok();
-        if !prepared && !cancel.is_cancelled() {
-            reporter.status(
-                "hotReloadFallback",
-                "No Windows compiler that captures @argfile arguments is installed; run `cargo run -p cranpose-build-xtask -- dx` or set CRANPOSE_DX; using Cargo watch-and-restart",
-            );
-            options.hot_reload = false;
-        }
-        if cancel.is_cancelled() {
-            return Ok(SessionOutcome::Stopped);
-        }
-    }
     if !matches!(options.kind.as_str(), "bin" | "example") {
         bail!("preview target must be a binary or example");
     }
@@ -338,6 +280,14 @@ pub fn run_with_cancel(
     );
     if options.cache.starts_with(&original) {
         bail!("development cache resolves inside the application workspace");
+    }
+    #[cfg(windows)]
+    if options.hot_reload && std::env::var_os("CRANPOSE_DX").is_none() {
+        reporter.status(
+            "hotReloadFallback",
+            "Stock Dioxus CLI 0.7.10 omits Cargo @argfile arguments on Windows (cranpose-build#46); set CRANPOSE_DX to a patched 0.7.10 executable for hot patching; using Cargo watch-and-restart",
+        );
+        options.hot_reload = false;
     }
     let sequence = SystemTime::now().duration_since(UNIX_EPOCH)?.as_millis();
     let lease = if options.hot_reload {
@@ -575,12 +525,19 @@ pub fn run_with_cancel(
         let mut patch_finished = false;
         while let Ok(report) = compiler.try_recv() {
             let building = patches.building;
+            let reset_timer = matches!(
+                report,
+                Compiler::BuildFailed { .. } | Compiler::PatchFailed(_)
+            );
             let patched = match &report {
                 Compiler::Patched(message) => Some(message.clone()),
                 _ => None,
             };
             let outcome = patches.report(report);
             patch_finished |= building && !patches.building;
+            if reset_timer {
+                patch_started = None;
+            }
             if let Some(message) = patched {
                 let elapsed = patch_started.take().map(|start| start.elapsed());
                 if reporter.json {
@@ -742,6 +699,13 @@ pub fn run_with_cancel(
             }
             Err(error) => eprintln!("Development workspace exit could not be confirmed: {error}"),
         }
+    } else if !options.hot_reload
+        && matches!(
+            child.wait_for_tree_exit(Duration::from_millis(200)),
+            Ok(true)
+        )
+    {
+        let _ = fs::remove_dir_all(&directory);
     }
     match failure {
         Some(failure) => Err(anyhow::anyhow!(failure)),

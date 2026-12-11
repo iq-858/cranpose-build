@@ -347,8 +347,6 @@ version = "0.1.1"
 dependencies = [
  "anyhow",
  "cranpose-build",
- "cranpose-dev-runner",
- "cranpose-plugin-process",
 ]
 
 [[package]]

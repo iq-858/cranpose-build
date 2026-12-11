@@ -624,7 +624,7 @@ fn write_support(directory: &Path) -> Result<PathBuf> {
         ("runtime/src/values.rs", cranpose_plugin_authoring::RUNTIME_SOURCE.as_bytes()),
         ("runtime/src/transport.rs", cranpose_plugin_authoring::TRANSPORT_SOURCE.as_bytes()),
     ])?;
-    Ok(bundle.join("dev-macros"))
+    Ok(plain_path(bundle.join("dev-macros")))
 }
 
 #[cfg(test)]

@@ -10,6 +10,14 @@ fn terminal_output_renders_compiler_json_instead_of_raw_objects() {
             Some("cannot find function broken"),
         ),
         (
+            r#"{"$message_type":"diagnostic","level":"error","message":"cannot find function broken","rendered":"error[E0425]: cannot find function `broken`\n --> src/main.rs:2:5\n"}"#,
+            Some("error[E0425]: cannot find function `broken`\n --> src/main.rs:2:5"),
+        ),
+        (
+            r#"{"reason":"compiler-message","message":{"level":"warning","message":"unused","rendered":"warning: unused\n --> src/lib.rs:1:1\n"}}"#,
+            Some("warning: unused\n --> src/lib.rs:1:1"),
+        ),
+        (
             "{\"level\":\"INFO\",\"message\":\"Hot-patching: \\u001b[32msrc/main.rs\\u001b[0m took \\u001b[33m623ms\\u001b[0m\"}",
             Some("Hot-patching: src/main.rs took 623ms"),
         ),
@@ -23,7 +31,7 @@ fn terminal_output_renders_compiler_json_instead_of_raw_objects() {
             None,
         ),
         (
-            "     Running `C:\\Users\\mhmad\\.rustup\\toolchains\\stable-x86_64-pc-windows-msvc\\bin\\rustc.exe --crate-name bytemuck --edition=2018 C:\\Users\\mhmad\\.cargo\\registry\\src\\index.crates.io-1949cf8c6b5b557f\\bytemuck-1.25.2\\src\\lib.rs`",
+            "     Running `C:\\Users\\dev\\.rustup\\toolchains\\stable-x86_64-pc-windows-msvc\\bin\\rustc.exe --crate-name bytemuck --edition=2018 C:\\Users\\dev\\.cargo\\registry\\src\\index.crates.io-1949cf8c6b5b557f\\bytemuck-1.25.2\\src\\lib.rs`",
             None,
         ),
         ("       Fresh bytemuck v1.25.2", None),
@@ -49,33 +57,6 @@ fn patched_events_report_dx_timing_and_end_to_end_latency() {
 }
 
 #[test]
-fn output_events_keep_warnings_separate_from_errors() {
-    let error = output_event(
-        r#"{"$message_type":"diagnostic","level":"error","message":"cannot find value `x`"}"#,
-    )
-    .expect("error event");
-    assert_eq!(error["cranposeDev"], "error");
-    assert_eq!(error["message"], "cannot find value `x`");
-    let warning = output_event(
-        r#"{"$message_type":"diagnostic","level":"warning","message":"unused import: `values`"}"#,
-    )
-    .expect("warning event");
-    assert_eq!(warning["cranposeDev"], "warning");
-    assert_eq!(warning["message"], "unused import: `values`");
-    assert_eq!(
-        output_event(
-            r#"{"reason":"compiler-message","message":{"level":"warning","message":"never used"}}"#
-        )
-        .expect("cargo warning")["cranposeDev"],
-        "warning"
-    );
-    // dx's own progress and warning lines are not compiler diagnostics.
-    assert!(output_event(r#"{"level":"WARN","message":"No clients to hotreload"}"#).is_none());
-    assert!(output_event(r#"{"level":"INFO","message":"Hot-patching: src/main.rs"}"#).is_none());
-    assert!(output_event("   Compiling app v0.1.0").is_none());
-}
-
-#[test]
 fn reporter_delivers_source_maps_through_the_caller_callback() {
     use std::sync::{Arc, Mutex};
 
@@ -87,8 +68,8 @@ fn reporter_delivers_source_maps_through_the_caller_callback() {
 
     reporter.studio(serde_json::json!({
         "cranposeDev": "sourceMap",
-        "private": "G:/cache/launcher",
-        "original": "G:/Hawsa"
+        "private": "C:/cache/launcher",
+        "original": "C:/projects/app"
     }));
 
     let events = events.lock().expect("events");
@@ -97,8 +78,8 @@ fn reporter_delivers_source_maps_through_the_caller_callback() {
         &events[0],
         Event::Studio(value)
             if value["cranposeDev"] == "sourceMap"
-                && value["private"] == "G:/cache/launcher"
-                && value["original"] == "G:/Hawsa"
+                && value["private"] == "C:/cache/launcher"
+                && value["original"] == "C:/projects/app"
     ));
 }
 

@@ -1,24 +1,12 @@
-use anyhow::{Context, Result, bail, ensure};
-use cranpose_plugin_process::Cancellation;
+use anyhow::{Context, Result, ensure};
 use std::{fs, path::PathBuf};
-
 fn main() -> Result<()> {
     let args: Vec<_> = std::env::args().skip(1).collect();
-    match args.first().map(String::as_str) {
-        Some("package") => package(&args[1..]),
-        Some("dx") => dx(&args[1..]),
-        _ => bail!(
-            "Usage: cargo run -p cranpose-build-xtask -- package <target-triple> <output-directory> | dx [--install-dir <directory>] [--work-dir <directory>] [--target-dir <directory>] [--force]"
-        ),
-    }
-}
-
-fn package(args: &[String]) -> Result<()> {
     ensure!(
-        args.len() == 2,
+        args.len() == 3 && args[0] == "package",
         "Usage: cargo run -p cranpose-build-xtask -- package <target-triple> <output-directory>"
     );
-    let triple = &args[0];
+    let triple = &args[1];
     ensure!(
         cranpose_build::Platform::ALL
             .iter()
@@ -40,7 +28,7 @@ fn package(args: &[String]) -> Result<()> {
         .join("release")
         .join(filename);
     ensure!(source.is_file(), "Build {} first", source.display());
-    let output = PathBuf::from(&args[1]);
+    let output = PathBuf::from(&args[2]);
     fs::create_dir_all(&output)?;
     let zip = output.join(format!("cranpose-build-{triple}.zip"));
     cranpose_build::engine::archive_path(&source, &zip)?;
@@ -55,59 +43,5 @@ fn package(args: &[String]) -> Result<()> {
         ),
     )?;
     println!("{}", zip.display());
-    Ok(())
-}
-
-/// Builds and installs the Dioxus CLI with the Cargo response-file fix.
-fn dx(args: &[String]) -> Result<()> {
-    let mut install_dir = None;
-    let mut work_dir = None;
-    let mut target_dir = None;
-    let mut force = false;
-    let mut index = 0;
-    while index < args.len() {
-        match args[index].as_str() {
-            "--install-dir" => {
-                install_dir = Some(PathBuf::from(
-                    args.get(index + 1).context("--install-dir needs a path")?,
-                ));
-                index += 2;
-            }
-            "--work-dir" => {
-                work_dir = Some(PathBuf::from(
-                    args.get(index + 1).context("--work-dir needs a path")?,
-                ));
-                index += 2;
-            }
-            "--target-dir" => {
-                target_dir = Some(PathBuf::from(
-                    args.get(index + 1).context("--target-dir needs a path")?,
-                ));
-                index += 2;
-            }
-            "--force" => {
-                force = true;
-                index += 1;
-            }
-            option => bail!("Unknown dx option {option}"),
-        }
-    }
-    let tools = install_dir.unwrap_or_else(|| {
-        cranpose_build::tools::managed_root()
-            .join("dev")
-            .join("tools")
-    });
-    let work = work_dir.unwrap_or_else(|| cranpose_build::tools::managed_root().join("dx-build"));
-    let executable = cranpose_dev_runner::toolchain::install_patched(
-        &cranpose_dev_runner::toolchain::PatchedCompiler {
-            tools: &tools,
-            work: &work,
-            target: target_dir.as_deref(),
-            force,
-        },
-        &Cancellation::default(),
-        &mut |message| eprintln!("{message}"),
-    )?;
-    println!("{}", executable.display());
     Ok(())
 }

@@ -222,7 +222,7 @@ cranpose-build --json dev
 | `--package <name>` | Package to run. Resolved from the workspace when omitted. |
 | `--bin <name>` / `--example <name>` | Target to run. Resolved when omitted. Pass only one. |
 | `--features <f1,f2>` | Extra Cargo features. |
-| `--cache-dir <path>` | Private workspaces and downloaded tools. Defaults to an OS cache directory; a path inside the application workspace is rejected. |
+| `--cache-dir <path>` | Private workspaces and downloaded tools. Defaults to `$CRANPOSE_BUILD_HOME/dev` (or `~/.cranpose-build/dev`); a path inside the application workspace is rejected. |
 | `--preview` | Register `#[preview]` variants and recomposition counters. Studio uses this by default; terminal runs do not. |
 | `--no-hot-reload` | Run with Cargo watch-and-restart instead of live patching. |
 | `--no-watch` | Disable file watching. |
@@ -238,38 +238,24 @@ and recovers on the next valid save. Ctrl+C stops the compiler and the child
 application process tree. The application workspace and its `Cargo.lock` stay
 untouched: all instrumentation happens in a private copy.
 
-With `--json`, events use the same `{"cranposeDev": ...}` shape as Cranpose
-Studio: `preparing`, `toolchain`, `workspace`, `sourceMap`, `compiler`,
-`patching`, `patched`, `valuesApplied`, `restartRequired`, `rebuildRequired`,
-`error`, `startupPhase`, `workspaceLease`, `dependencyCache` and
-`compilerAlias`. `patched` carries dx's own timing for the patch and the
-end-to-end latency from the first source write. Setting
-`CRANPOSE_PROFILE_STARTUP` adds `startupPhase` (milliseconds per startup
-phase) and fills in the `workspaceLease`, `dependencyCache` and
-`compilerAlias` details for profiling.
-Without it, progress goes to stderr. Desktop targets supported by `dx` are in
+With `--json`, stdout emits the same `{"cranposeDev": ...}` objects and mapped
+compiler JSON lines as Cranpose Studio (`preparing`, `toolchain`, `workspace`,
+`sourceMap`, `compiler`, `patching`, `patched`, `valuesApplied`,
+`restartRequired`, `rebuildRequired`, `hotReloadFallback`, `error`, plus
+`startupPhase`, `workspaceLease`, `dependencyCache` and `compilerAlias` when
+`CRANPOSE_PROFILE_STARTUP` is set). Without `--json`, progress and rendered
+compiler diagnostics go to stderr. Desktop targets supported by `dx` are in
 scope. Mobile and web hot reload are not.
 
 On Linux and macOS, the runner downloads and checksum-verifies the official
 Dioxus CLI 0.7.10 on first use, then reuses it from the development cache for
-desktop live patching. `CRANPOSE_DX` can select another Dioxus 0.7.10
-executable.
+desktop live patching. `CRANPOSE_DX` selects another Dioxus 0.7.10 executable.
 
-The official Windows CLI 0.7.10 does not capture Rust arguments that Cargo
-passes through `@argfile`. Windows therefore needs a patched 0.7.10 build. The
-runner builds and installs it automatically on first use: it downloads the
-pinned dx source from crates.io, applies the patch and compiles it into the
-development cache. `cargo run -p cranpose-build-xtask -- dx` performs the same
-one-time setup ahead of time (and accepts `--install-dir`, `--work-dir`,
-`--target-dir` and `--force`).
-
-The runner prefers that executable. If the setup fails, Windows uses Cargo
-watch-and-restart: the application window closes while it rebuilds and opens
-again. Setting `CRANPOSE_DX_AUTO_INSTALL=0` skips the setup and keeps that
-fallback. `CRANPOSE_DX` can select another Dioxus 0.7.10 executable. The
-fallback still detects edits and rebuilds the app. Mobile and web hot reload
-remain out of scope. The patch and its upstream references are described in
-[`docs/dx-0.7.10-argfile.md`](docs/dx-0.7.10-argfile.md).
+The official Windows Dioxus CLI 0.7.10 omits Rust arguments that Cargo passes
+through `@argfile` (tracked in `cranpose-build#46` and
+`DioxusLabs/dioxus#6155`). Unless `CRANPOSE_DX` points to a Dioxus 0.7.10
+executable with response-file capture, Windows emits `hotReloadFallback` and
+runs Cargo watch-and-restart.
 
 ## Development
 

@@ -985,7 +985,8 @@ pub fn hash(path: &Path) -> Result<String> {
     let digest = hasher.finalize();
     let mut hex = String::with_capacity(digest.len() * 2);
     for byte in digest {
-        hex.push_str(&format!("{byte:02x}"));
+        use std::fmt::Write as _;
+        let _ = write!(hex, "{byte:02x}");
     }
     Ok(hex)
 }

@@ -37,14 +37,6 @@ pub fn verify(path: &Path, expected: &str) -> Result<()> {
     );
     Ok(())
 }
-/// Downloads an HTTPS resource into `destination`.
-pub fn fetch(url: &str, destination: &Path) -> Result<()> {
-    ensure!(url.starts_with("https://"), "Downloads must use HTTPS");
-    let mut reader = agent().get(url).call()?.into_body().into_reader();
-    let mut writer = fs::File::create(destination)?;
-    std::io::copy(&mut reader, &mut writer)?;
-    Ok(())
-}
 pub fn install_zig(cancel: &Cancellation, mut log: impl FnMut(&str)) -> Result<()> {
     if tools::find("zig").is_some() {
         return Ok(());

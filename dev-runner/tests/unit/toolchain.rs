@@ -13,38 +13,19 @@ fn covers_every_bundled_platform_and_rejects_unknown_hosts() {
 }
 
 #[test]
-fn prefers_an_installed_patched_compiler() {
-    let temp = tempfile::tempdir().expect("temporary directory");
-    assert!(patched(temp.path()).is_none());
-    let executable = if cfg!(windows) { "dx.exe" } else { "dx" };
-    let directory = patched_install_directory(temp.path()).expect("supported host");
-    std::fs::create_dir_all(&directory).expect("patch directory");
-    std::fs::write(directory.join(executable), b"compiler").expect("patched compiler");
-    assert_eq!(patched(temp.path()), Some(directory.join(executable)));
-}
-
-#[test]
-fn reuses_an_installed_patched_compiler_without_rebuilding() {
-    let temp = tempfile::tempdir().expect("temporary directory");
-    let tools = temp.path().join("tools");
-    let directory = patched_install_directory(&tools).expect("supported host");
-    std::fs::create_dir_all(&directory).expect("patch directory");
-    let executable = directory.join(if cfg!(windows) { "dx.exe" } else { "dx" });
-    std::fs::write(&executable, b"compiler").expect("patched compiler");
-    let work = temp.path().join("work");
-    let installed = install_patched(
-        &PatchedCompiler {
-            tools: &tools,
-            work: &work,
-            target: None,
-            force: false,
-        },
-        &Cancellation::default(),
-        &mut |_| {},
-    )
-    .expect("installed compiler");
-    assert_eq!(installed, executable);
-    assert!(!work.exists());
+fn cancelled_download_stops_read_to_end() {
+    let cancel = Cancellation::default();
+    cancel.cancel();
+    let mut reader = Download {
+        reader: std::io::repeat(b'x'),
+        cancel: &cancel,
+    };
+    let mut bytes = Vec::new();
+    let error = reader
+        .read_to_end(&mut bytes)
+        .expect_err("cancelled download must fail instead of retrying");
+    assert_ne!(error.kind(), std::io::ErrorKind::Interrupted);
+    assert!(bytes.is_empty());
 }
 
 #[test]
