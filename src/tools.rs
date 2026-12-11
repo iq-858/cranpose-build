@@ -64,6 +64,52 @@ pub fn tool(name: &str) -> Result<PathBuf> {
         format!("Missing {name}. Run cranpose-build doctor for setup instructions.")
     })
 }
+/// Locates `spirv-opt` via `SPIRV_OPT`, `PATH`, or an installed Android NDK `shader-tools` folder.
+pub fn find_spirv_opt() -> Option<PathBuf> {
+    let exe = if cfg!(windows) {
+        "spirv-opt.exe"
+    } else {
+        "spirv-opt"
+    };
+    if let Some(explicit) = std::env::var_os("SPIRV_OPT") {
+        let path = PathBuf::from(explicit);
+        if path.is_file() {
+            return Some(path);
+        }
+    }
+    if let Some(on_path) = find("spirv-opt") {
+        return Some(on_path);
+    }
+    let host_tag = match (std::env::consts::OS, std::env::consts::ARCH) {
+        ("macos", _) => "darwin-x86_64",
+        ("linux", _) => "linux-x86_64",
+        ("windows", _) => "windows-x86_64",
+        _ => return None,
+    };
+    let mut ndk_roots = Vec::new();
+    for key in ["ANDROID_NDK_HOME", "ANDROID_NDK_ROOT"] {
+        if let Some(root) = std::env::var_os(key) {
+            ndk_roots.push(PathBuf::from(root));
+        }
+    }
+    if let Some(sdk) = android_sdk()
+        && let Ok(entries) = std::fs::read_dir(sdk.join("ndk"))
+    {
+        let mut versions: Vec<PathBuf> = entries
+            .filter_map(Result::ok)
+            .map(|entry| entry.path())
+            .filter(|path| path.is_dir())
+            .collect();
+        versions.sort();
+        versions.reverse();
+        ndk_roots.extend(versions);
+    }
+    ndk_roots
+        .into_iter()
+        .map(|root| root.join("shader-tools").join(host_tag).join(exe))
+        .find(|candidate| candidate.is_file())
+}
+
 pub fn android_sdk() -> Option<PathBuf> {
     for key in ["ANDROID_HOME", "ANDROID_SDK_ROOT"] {
         if let Some(path) = std::env::var_os(key) {
@@ -186,6 +232,16 @@ pub fn doctor(platform: Platform, cancel: &Cancellation) -> Doctor {
     }
     .into();
     let ready = checks.iter().all(|c| c.ready);
+    if platform == Platform::Android {
+        let spirv_opt = find_spirv_opt();
+        checks.push(Check {
+            name: "spirv-opt (optional)".into(),
+            ready: spirv_opt.is_some(),
+            detail: spirv_opt.map(|p| p.display().to_string()).unwrap_or_else(|| {
+                "Install spirv-opt (or set SPIRV_OPT / ANDROID_NDK_HOME) to shrink precompiled Vulkan SPIR-V shaders".into()
+            }),
+        });
+    }
     if platform == Platform::Web {
         // A release build records its first screen in Chrome; without one it
         // still builds, and the page builds those pipelines in its first frame.
