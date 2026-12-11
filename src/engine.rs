@@ -115,6 +115,80 @@ pub fn prepare_output(project: &Project, request: &Request) -> Result<PathBuf> {
     }
     Ok(directory)
 }
+fn merged_records_path(project: &Project, request: &Request) -> PathBuf {
+    project.target_dir.join("cranpose-shaders").join(format!(
+        "{}-{}-first-screen-pipelines.bin",
+        request.platform.name(),
+        request.profile()
+    ))
+}
+
+pub(crate) fn resolve_pipeline_records(
+    project: &Project,
+    request: &Request,
+) -> Result<Vec<PathBuf>> {
+    request
+        .pipeline_records
+        .iter()
+        .map(|entry| {
+            let resolved = if entry.is_absolute() {
+                entry.clone()
+            } else {
+                project.root.join(entry)
+            };
+            ensure!(
+                resolved.is_file(),
+                "Pipeline records file {} is missing",
+                resolved.display()
+            );
+            Ok(resolved)
+        })
+        .collect()
+}
+
+pub(crate) fn read_merged_pipeline_records(paths: &[PathBuf]) -> Result<Vec<u8>> {
+    let mut merged = Vec::new();
+    for path in paths {
+        let bytes =
+            fs::read(path).with_context(|| format!("Read pipeline records {}", path.display()))?;
+        merged.extend_from_slice(&bytes);
+    }
+    Ok(merged)
+}
+
+fn apply_shader_env(
+    project: &Project,
+    request: &Request,
+    environment: &mut BTreeMap<String, String>,
+) -> Result<()> {
+    if request.strict_shaders {
+        environment.insert("CRANPOSE_STRICT_SHADERS".into(), "1".into());
+    }
+    let records = resolve_pipeline_records(project, request)?;
+    if !records.is_empty() {
+        let dest = merged_records_path(project, request);
+        environment.insert(
+            "CRANPOSE_FIRST_SCREEN_PIPELINES".into(),
+            dest.display().to_string(),
+        );
+    }
+    Ok(())
+}
+
+fn write_supplied_pipeline_records(project: &Project, request: &Request) -> Result<Vec<u8>> {
+    let records = resolve_pipeline_records(project, request)?;
+    if records.is_empty() {
+        return Ok(Vec::new());
+    }
+    let merged = read_merged_pipeline_records(&records)?;
+    let dest = merged_records_path(project, request);
+    if let Some(parent) = dest.parent() {
+        fs::create_dir_all(parent)?;
+    }
+    fs::write(&dest, &merged)?;
+    Ok(merged)
+}
+
 fn make_plan(project: &Project, request: &Request) -> Result<Plan> {
     let host = Host::default();
     ensure!(
@@ -158,13 +232,15 @@ fn make_plan(project: &Project, request: &Request) -> Result<Plan> {
             );
             arguments.push(format!("-P{key}={value}"));
         }
+        let mut environment = target.env;
+        apply_shader_env(project, request, &mut environment)?;
         return Ok(Plan {
             platform: request.platform,
             backend: backend.into(),
             program: "java".into(),
             arguments,
             directory,
-            environment: target.env,
+            environment,
             expected_binary: None,
             output_directory,
             requirements: vec![
@@ -174,7 +250,9 @@ fn make_plan(project: &Project, request: &Request) -> Result<Plan> {
         });
     }
     if request.platform == Platform::Web {
-        return Ok(web_plan(project, request, target, output_directory));
+        let mut plan = web_plan(project, request, target, output_directory);
+        apply_shader_env(project, request, &mut plan.environment)?;
+        return Ok(plan);
     }
     let binary = project.binary(request)?;
     let mut arguments = match backend {
@@ -247,6 +325,7 @@ fn make_plan(project: &Project, request: &Request) -> Result<Plan> {
     if backend == "cargo-zigbuild" {
         requirements.push("Zig, cargo-zigbuild and any native target libraries/sysroot required by the application".into());
     }
+    apply_shader_env(project, request, &mut environment)?;
     Ok(Plan {
         platform: request.platform,
         backend: backend.into(),
@@ -361,7 +440,9 @@ const FIRST_SCREEN_GLSL: &str = "first_screen_glsl.txt";
 /// frame.
 fn embed_first_screen(
     project: &Project,
+    request: &Request,
     plan: &Plan,
+    supplied_records: &[u8],
     cancel: &Cancellation,
     emit: &mut impl FnMut(Event),
 ) -> Result<()> {
@@ -387,6 +468,9 @@ fn embed_first_screen(
         Ok(first_screen) => first_screen,
         Err(error) => {
             cancel.check()?;
+            if request.strict_shaders {
+                return Err(error.context("Strict shader recording failed for web release"));
+            }
             emit(Event::Log {
                 text: format!(
                     "The first screen was not recorded ({error:#}); the page builds its pipelines in its first frame."
@@ -397,7 +481,10 @@ fn embed_first_screen(
     };
     let records = pkg.parent().context("pkg directory")?;
     let file = records.join("first_screen_pipelines.bin");
-    fs::write(&file, &first_screen.pipelines)?;
+    let mut combined = Vec::with_capacity(supplied_records.len() + first_screen.pipelines.len());
+    combined.extend_from_slice(supplied_records);
+    combined.extend_from_slice(&first_screen.pipelines);
+    fs::write(&file, &combined)?;
     emit(Event::Stage {
         message: "Building web with the first screen's pipelines".into(),
     });
@@ -421,6 +508,9 @@ fn embed_first_screen(
     });
     if let Err(error) = write_first_screen_glsl(project, plan, &stages, cancel, emit) {
         cancel.check()?;
+        if request.strict_shaders {
+            return Err(error.context("Strict shader GLSL emission failed for web release"));
+        }
         emit(Event::Log {
             text: format!(
                 "The first screen's GLSL was not written ({error:#}); on WebGL the page builds those stages from its templates."
@@ -474,6 +564,7 @@ pub fn build(
     });
     let project = Project::load(request, cancel)?;
     let plan = make_plan(&project, request)?;
+    let supplied_records = write_supplied_pipeline_records(&project, request)?;
     if request.platform == Platform::Web {
         // The GLSL of an earlier build's first screen does not belong to this
         // build.
@@ -501,7 +592,14 @@ pub fn build(
     })?;
     cancel.check()?;
     if request.platform == Platform::Web && request.release {
-        embed_first_screen(&project, &plan, cancel, &mut emit)?;
+        embed_first_screen(
+            &project,
+            request,
+            &plan,
+            &supplied_records,
+            cancel,
+            &mut emit,
+        )?;
         cancel.check()?;
     }
     emit(Event::Stage {
@@ -549,6 +647,32 @@ pub fn build(
         elapsed_ms: start.elapsed().as_millis(),
     });
     Ok(artifact)
+}
+
+fn stage_metal_binary_archives(project: &Project, resources: &Path) -> Result<()> {
+    let dir = project.target_dir.join("cranpose-shaders");
+    let entries = match fs::read_dir(&dir) {
+        Ok(entries) => entries,
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+        Err(err) => return Err(err).with_context(|| format!("Read {}", dir.display())),
+    };
+    let mut archives = Vec::new();
+    for entry in entries {
+        let path = entry?.path();
+        let is_archive = path.is_file()
+            && path
+                .file_name()
+                .and_then(|name| name.to_str())
+                .is_some_and(|name| name.ends_with(".binary.metallib"));
+        if is_archive {
+            archives.push(path);
+        }
+    }
+    archives.sort();
+    for archive in archives {
+        copy_resource(&archive, resources)?;
+    }
+    Ok(())
 }
 
 fn package(
@@ -638,6 +762,7 @@ fn package(
         copy_resource(&project.root.join(file), &bin_dir)?;
     }
     if apple {
+        stage_metal_binary_archives(project, &resources)?;
         write_plist(project, request, &executable, &contents.join("Info.plist"))?;
         if request.platform.os() == "ios" {
             for asset in &project.config.ios.resources {

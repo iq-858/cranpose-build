@@ -64,6 +64,77 @@ pub fn tool(name: &str) -> Result<PathBuf> {
         format!("Missing {name}. Run cranpose-build doctor for setup instructions.")
     })
 }
+/// Locates `spirv-opt` via `SPIRV_OPT`, `PATH`, or an installed Android NDK `shader-tools` folder.
+pub fn find_spirv_opt() -> Option<PathBuf> {
+    let exe = if cfg!(windows) {
+        "spirv-opt.exe"
+    } else {
+        "spirv-opt"
+    };
+    if let Some(explicit) = std::env::var_os("SPIRV_OPT") {
+        let path = PathBuf::from(explicit);
+        if path.is_file() {
+            return Some(path);
+        }
+    }
+    if let Some(on_path) = find("spirv-opt") {
+        return Some(on_path);
+    }
+    let host_tag = match (std::env::consts::OS, std::env::consts::ARCH) {
+        ("macos", _) => "darwin-x86_64",
+        ("linux", _) => "linux-x86_64",
+        ("windows", _) => "windows-x86_64",
+        _ => return None,
+    };
+    let mut ndk_roots = Vec::new();
+    for key in ["ANDROID_NDK_HOME", "ANDROID_NDK_ROOT"] {
+        if let Some(root) = std::env::var_os(key) {
+            ndk_roots.push(PathBuf::from(root));
+        }
+    }
+    if let Some(sdk) = android_sdk()
+        && let Ok(entries) = std::fs::read_dir(sdk.join("ndk"))
+    {
+        let mut versions: Vec<PathBuf> = entries
+            .filter_map(Result::ok)
+            .map(|entry| entry.path())
+            .filter(|path| path.is_dir())
+            .collect();
+        versions.sort();
+        versions.reverse();
+        ndk_roots.extend(versions);
+    }
+    ndk_roots
+        .into_iter()
+        .map(|root| root.join("shader-tools").join(host_tag).join(exe))
+        .find(|candidate| candidate.is_file())
+}
+
+/// Returns the Xcode SDK identifier for Apple platforms, or `None` elsewhere.
+pub fn apple_sdk_name(platform: Platform) -> Option<&'static str> {
+    match platform {
+        Platform::Mac | Platform::MacIntel => Some("macosx"),
+        Platform::Ios => Some("iphoneos"),
+        Platform::IosSim | Platform::IosSimIntel => Some("iphonesimulator"),
+        _ => None,
+    }
+}
+
+/// Resolves an Apple Metal toolchain binary (such as `metal` or `metallib`) via `xcrun`.
+pub fn find_apple_metal_tool(platform: Platform, name: &str) -> Option<PathBuf> {
+    let sdk = apple_sdk_name(platform)?;
+    let xcrun = find("xcrun")?;
+    let output = Command::new(xcrun)
+        .args(["--sdk", sdk, "--find", name])
+        .output()
+        .ok()?;
+    if !output.status.success() {
+        return None;
+    }
+    let resolved = PathBuf::from(String::from_utf8(output.stdout).ok()?.trim());
+    resolved.is_file().then_some(resolved)
+}
+
 pub fn android_sdk() -> Option<PathBuf> {
     for key in ["ANDROID_HOME", "ANDROID_SDK_ROOT"] {
         if let Some(path) = std::env::var_os(key) {
@@ -144,6 +215,20 @@ pub fn doctor(platform: Platform, cancel: &Cancellation) -> Doctor {
                 .unwrap_or_else(|| installation_hint(name).into()),
         });
     }
+    if host.os == "macos" && apple_sdk_name(platform).is_some() {
+        for name in ["metal", "metallib"] {
+            let path = find_apple_metal_tool(platform, name);
+            checks.push(Check {
+                name: name.into(),
+                ready: path.is_some(),
+                detail: path
+                    .map(|p| p.display().to_string())
+                    .unwrap_or_else(|| {
+                        "Install Xcode and download the Metal toolchain with `xcodebuild -downloadComponent MetalToolchain`".into()
+                    }),
+            });
+        }
+    }
     if platform.os() == "macos" && host.os != "macos" {
         let sdk = std::env::var_os("SDKROOT").map(PathBuf::from);
         checks.push(Check { name: "Apple SDK".into(), ready: sdk.as_ref().is_some_and(|p| p.is_dir()), detail: "Set SDKROOT to your locally provisioned macOS SDK; the tool does not redistribute Apple SDKs. Without it, build with --on github.".into() });
@@ -186,6 +271,16 @@ pub fn doctor(platform: Platform, cancel: &Cancellation) -> Doctor {
     }
     .into();
     let ready = checks.iter().all(|c| c.ready);
+    if platform == Platform::Android {
+        let spirv_opt = find_spirv_opt();
+        checks.push(Check {
+            name: "spirv-opt (optional)".into(),
+            ready: spirv_opt.is_some(),
+            detail: spirv_opt.map(|p| p.display().to_string()).unwrap_or_else(|| {
+                "Install spirv-opt (or set SPIRV_OPT / ANDROID_NDK_HOME) to shrink precompiled Vulkan SPIR-V shaders".into()
+            }),
+        });
+    }
     if platform == Platform::Web {
         // A release build records its first screen in Chrome; without one it
         // still builds, and the page builds those pipelines in its first frame.

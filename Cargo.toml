@@ -47,6 +47,7 @@ cranpose-plugin-process.workspace = true
 cranpose-plugin-toolchain.workspace = true
 cranpose-dev-runner = { path = "dev-runner", optional = true }
 tungstenite = { version = "0.30.0", default-features = false, features = ["handshake"] }
+object = { version = "0.41.1", default-features = false, features = ["read_core", "elf", "macho", "pe", "wasm"] }
 
 [lints.rust]
 unsafe_code = "forbid"
