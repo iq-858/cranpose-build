@@ -6,6 +6,7 @@ pub mod github;
 pub mod platform;
 pub mod process;
 pub mod project;
+pub mod shader_inventory;
 pub mod tools;
 pub mod web;
 

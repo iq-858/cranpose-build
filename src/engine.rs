@@ -646,6 +646,32 @@ pub fn build(
     Ok(artifact)
 }
 
+fn stage_metal_binary_archives(project: &Project, resources: &Path) -> Result<()> {
+    let dir = project.target_dir.join("cranpose-shaders");
+    let entries = match fs::read_dir(&dir) {
+        Ok(entries) => entries,
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+        Err(err) => return Err(err).with_context(|| format!("Read {}", dir.display())),
+    };
+    let mut archives = Vec::new();
+    for entry in entries {
+        let path = entry?.path();
+        let is_archive = path.is_file()
+            && path
+                .file_name()
+                .and_then(|name| name.to_str())
+                .is_some_and(|name| name.ends_with(".binary.metallib"));
+        if is_archive {
+            archives.push(path);
+        }
+    }
+    archives.sort();
+    for archive in archives {
+        copy_resource(&archive, resources)?;
+    }
+    Ok(())
+}
+
 fn package(
     project: &Project,
     request: &Request,
@@ -733,6 +759,7 @@ fn package(
         copy_resource(&project.root.join(file), &bin_dir)?;
     }
     if apple {
+        stage_metal_binary_archives(project, &resources)?;
         write_plist(project, request, &executable, &contents.join("Info.plist"))?;
         if request.platform.os() == "ios" {
             for asset in &project.config.ios.resources {

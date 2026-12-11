@@ -26,6 +26,7 @@ ureq = { version = "3.4", features = ["json"] }
 cranpose-plugin-process = { git = "https://github.com/samoylenkodmitry/cranpose-intellij-plugin-template", rev = "1c2fc276c0155bbf836a590cd10e68e742c0b996", version = "0.10.6" }
 cranpose-plugin-toolchain = { git = "https://github.com/samoylenkodmitry/cranpose-intellij-plugin-template", rev = "1c2fc276c0155bbf836a590cd10e68e742c0b996", version = "0.10.6" }
 tungstenite = { version = "0.30.0", default-features = false, features = ["handshake"] }
+object = { version = "0.41.1", default-features = false, features = ["read_core", "elf", "macho", "pe", "wasm"] }
 
 [lints.rust]
 unsafe_code = "forbid"
